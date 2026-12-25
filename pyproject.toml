@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dronesim"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["torch==2.16.0"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.setuptools]
+packages = ["dronesim"]
+
+[tool.setuptools.package-data]
+dronesim = ["*.html", "*.js"]
+
+[tool.pytest.ini_options]
+testpaths = ["test"]
