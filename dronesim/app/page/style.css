@@ -25,7 +25,7 @@
   --quick: 100ms; --settle: 150ms;
   --enter: 200ms cubic-bezier(0.16, 1, 0.3, 1);
 
-  --toolbar: 50px; --rail: 52px; --lesson: 344px; --progress: 220px; --side: 356px; --cover: 408px; --outliner: 252px; --graph: 176px; --floor: 220px;
+  --toolbar: 50px; --rail: 52px; --lesson: 344px; --progress: 244px; --side: 356px; --cover: 408px; --outliner: 252px; --graph: 200px; --floor: 244px;
   --text: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
   --data: "IBM Plex Mono", Consolas, ui-monospace, monospace;
 }
@@ -315,7 +315,7 @@ details[open]::details-content { opacity: 1; }
 .summary strong { flex: 0 1 auto; min-width: 90px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .feed { display: flex; align-items: center; gap: 10px; flex: 1 0 auto; justify-content: flex-end; }
 .channels { display: flex; gap: 1px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.channels button { min-height: 28px; padding: 0 8px; border: 0; background: none; color: var(--quiet); font-weight: 400; white-space: nowrap; box-shadow: inset 0 0 0 0 var(--blue); }
+.channels button { user-select: none; min-height: 28px; padding: 0 8px; border: 0; background: none; color: var(--quiet); font-weight: 400; white-space: nowrap; box-shadow: inset 0 0 0 0 var(--blue); }
 .channels button:hover { color: var(--ink); }
 .channels button[aria-pressed="true"] { color: var(--ink); box-shadow: inset 0 -2px 0 0 var(--blue); border-radius: 0; }
 .tall .channels { mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); padding-right: 24px; }
@@ -325,7 +325,7 @@ details[open]::details-content { opacity: 1; }
 .tall #flight .summary strong { flex: 1 1 0; }
 .tall #flight .feed { order: 9; flex: 1 1 100%; justify-content: space-between; min-width: 0; height: 40px; }
 #clock { min-width: calc(13ch); flex: none; text-align: right; font: 500 calc(13px * var(--grow))/1 var(--data); white-space: nowrap; }
-#timeline, #train-graph { display: block; width: calc(100% - 20px); height: calc(var(--graph) - 10px); margin: 0 10px; background: var(--field); border: 1px solid var(--line); border-radius: var(--round); cursor: col-resize; touch-action: none; }
+#timeline, #train-graph { display: block; width: calc(100% - 20px); height: calc(var(--graph) - 10px); margin: 0 10px; cursor: col-resize; touch-action: none; }
 
 .readout { position: absolute; left: 12px; top: 12px; min-width: calc(214px * var(--grow)); background: var(--panel); border: 1px solid var(--line); border-radius: var(--round-large); box-shadow: var(--lift); }
 .readout dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 20px; margin: 0; padding: 9px 12px 11px; }
@@ -467,7 +467,7 @@ kbd { margin-left: 8px; padding: 1px 6px; background: var(--field); border: 1px 
   #lesson { left: 0; top: auto; width: auto; height: 50%; border-left: 0; border-top: 1px solid var(--line); }
   #progress { right: 0; bottom: 50%; }
 }
-@media (max-width: 860px) and (min-height: 521px) and (max-height: 900px) { :root { --progress: 222px; } }
+@media (max-width: 860px) and (min-height: 521px) and (max-height: 900px) { :root { --progress: 246px; } }
 @media (max-width: 700px) and (min-height: 521px) {
   #side { top: auto; height: var(--sheet); border-top: 1px solid var(--line); }
   .side-closed #side { transform: translateY(100%); }

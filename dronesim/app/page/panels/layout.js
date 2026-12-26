@@ -1,7 +1,7 @@
 const SAVED = "drone-layout";
 const RAIL = 52;
 const LIMITS = { side: [272, 640], outliner: [90, 900], graph: [70, 420] };
-const START = { side: 356, outliner: 252, graph: 176, sideOpen: true, outlinerOpen: true, graphOpen: true };
+const START = { side: 356, outliner: 252, graph: 200, sideOpen: true, outlinerOpen: true, graphOpen: true };
 const SMALL = { ...START, sideOpen: false, outlinerOpen: false };
 const SHAPES = { wide: { ...START, sideOpen: innerWidth >= 900 }, sheet: SMALL, short: { ...SMALL, side: 300, graphOpen: false } };
 const SHEET = 0.56;

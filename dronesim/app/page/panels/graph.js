@@ -9,6 +9,9 @@ const TOP = 20;
 const BOTTOM = 20;
 const SPACE = 7;
 const AHEAD = 0.5;
+const GAP = 10;
+const GUTTER = 186;
+const FILL = { one: 0.2, many: 0.07 };
 const known = new WeakMap();
 
 function niceStep(span, count) {
@@ -123,15 +126,19 @@ export function createGraph(canvas, pick) {
   canvas.onpointerleave = () => { over = null; draw(); };
   new ResizeObserver(() => draw()).observe(canvas);
 
-  function trace({ xs, ys, color, dots }, x, y, share) {
+  function trace({ xs, ys, color, dots }, x, y, share, base, fill) {
     const last = lastBefore(xs, reach());
     const first = Math.max(0, lastBefore(xs, view.from));
     if (last < 0) return;
     const every = Math.max(1, Math.floor((last - first) / (box.wide * 2)));
     pen.strokeStyle = color;
-    pen.beginPath();
-    for (let index = first; index <= last; index += every) pen[index === first ? "moveTo" : "lineTo"](x(xs[index]), y(ys[index]));
-    pen.lineTo(x(xs[last]), y(ys[last]));
+    const path = new Path2D();
+    for (let index = first; index <= last; index += every) path[index === first ? "moveTo" : "lineTo"](x(xs[index]), y(ys[index]));
+    path.lineTo(x(xs[last]), y(ys[last]));
+    const area = new Path2D(path);
+    area.lineTo(x(xs[last]), base);
+    area.lineTo(x(xs[first]), base);
+    area.closePath();
     const split = view.dimAhead ? Math.max(box.left, x(view.head)) : box.left + box.wide;
     [[box.left, split, 1], [split, box.left + box.wide, AHEAD]].forEach(([from, to, strength]) => {
       if (to <= from) return;
@@ -139,8 +146,11 @@ export function createGraph(canvas, pick) {
       const part = new Path2D();
       part.rect(from, 0, to - from, canvas.clientHeight);
       pen.clip(part);
+      pen.fillStyle = color;
+      pen.globalAlpha = share * strength * fill;
+      pen.fill(area);
       pen.globalAlpha = share * strength;
-      pen.stroke();
+      pen.stroke(path);
       pen.restore();
     });
     if (!dots) return;
@@ -155,6 +165,20 @@ export function createGraph(canvas, pick) {
 
   function drawLane(lane, top, tall, x, narrow, spot) {
     const roomy = tall > 48 * grown();
+    const card = new Path2D();
+    card.roundRect(0.5, Math.round(top) + 0.5, canvas.clientWidth - 1, Math.round(tall) - 1, 4);
+    pen.fillStyle = tone("field");
+    pen.fill(card);
+    if (!narrow) {
+      pen.save();
+      pen.clip(card);
+      pen.fillStyle = tone("raised");
+      pen.fillRect(0, top, GUTTER * grown(), tall);
+      pen.restore();
+    }
+    pen.strokeStyle = tone("edge");
+    pen.lineWidth = 1;
+    pen.stroke(card);
     const [upper, lower] = [top + SPACE + (narrow && roomy ? 13 * grown() : 0), top + tall - SPACE];
     const { low, high, step } = scaleOf(lane, view.now, Math.max(1, Math.min(6, Math.floor((lower - upper) / (26 * grown())))));
     const y = (value) => lower - ((value - low) / (high - low)) * (lower - upper);
@@ -170,7 +194,7 @@ export function createGraph(canvas, pick) {
     }
     pen.lineWidth = 1.6;
     pen.lineJoin = "round";
-    lane.lines.forEach((line) => trace(line, x, y, line.faint ? 0.25 : 1));
+    lane.lines.forEach((line) => trace(line, x, y, line.faint ? 0.25 : 1, y(Math.max(low, Math.min(high, 0))), lane.lines.length > 1 ? FILL.many : FILL.one));
 
     const values = lane.lines.map(({ xs, ys, color }) => {
       const at = lastBefore(xs, spot);
@@ -188,7 +212,7 @@ export function createGraph(canvas, pick) {
     pen.font = type(500);
     pen.fillStyle = tone("soft");
     pen.fillText(lane.name, narrow ? box.left + 4 : 11, level);
-    let edge = narrow ? box.left + box.wide : box.left - 46 * grown();
+    let edge = narrow ? box.left + box.wide : (GUTTER - 12) * grown();
     pen.textAlign = "right";
     pen.font = type(400);
     pen.fillStyle = tone("quiet");
@@ -212,7 +236,7 @@ export function createGraph(canvas, pick) {
       pen.strokeStyle = pen.fillStyle = color;
       pen.lineWidth = 1;
       pen.globalAlpha = 0.5;
-      pen.beginPath(); pen.moveTo(line, TOP - 3); pen.lineTo(line, box.bottom); pen.stroke();
+      box.cards.forEach(([top, tall]) => { pen.beginPath(); pen.moveTo(line, top + 1); pen.lineTo(line, top + tall - 1); pen.stroke(); });
       pen.globalAlpha = 1;
       const half = pen.measureText(text).width / 2;
       const middle = Math.max(box.left + half, Math.min(box.left + box.wide - half, line));
@@ -235,27 +259,22 @@ export function createGraph(canvas, pick) {
     box = { left, wide: width - left - 14, bottom: height - BOTTOM };
     const x = (value) => left + ((value - view.from) / (view.to - view.from)) * box.wide;
     const spot = over ? placeOf(over) : Math.min(view.head, view.now);
-    const each = (box.bottom - TOP) / view.lanes.length;
-    view.lanes.forEach((lane, index) => {
-      if (index) {
-        const line = Math.round(TOP + index * each) + 0.5;
-        pen.strokeStyle = tone("line");
-        pen.lineWidth = 1;
-        pen.beginPath(); pen.moveTo(0, line); pen.lineTo(width, line); pen.stroke();
-      }
-      drawLane(lane, TOP + index * each, each, x, narrow, spot);
-    });
+    const count = view.lanes.length;
+    const gap = (box.bottom - TOP) / count < 44 ? GAP / 2 : GAP;
+    const each = (box.bottom - TOP - gap * (count - 1)) / count;
+    box.cards = view.lanes.map((_, index) => [TOP + index * (each + gap), each]);
+    view.lanes.forEach((lane, index) => drawLane(lane, ...box.cards[index], x, narrow, spot));
     drawMarks(x);
 
     pen.font = type(400, "data", 11);
     pen.textAlign = "center";
     const middle = height - BOTTOM / 2;
-    const gap = Math.max(view.least || 0, niceStep(view.to - view.from, Math.max(2, box.wide / (84 * grown()))));
+    const apart = Math.max(view.least || 0, niceStep(view.to - view.from, Math.max(2, box.wide / (84 * grown()))));
     const said = over ? view.stamp(spot, true) : "";
     const half = said ? pen.measureText(said).width / 2 + 6 : 0;
     const saidAt = Math.max(left + half, Math.min(left + box.wide - half, x(spot)));
     pen.fillStyle = tone("quiet");
-    for (let mark = Math.ceil(view.from / gap - 1e-6) * gap; mark <= view.to + 1e-6; mark += gap) {
+    for (let mark = Math.ceil(view.from / apart - 1e-6) * apart; mark <= view.to + 1e-6; mark += apart) {
       const words = view.stamp(mark, false);
       const at = Math.min(x(mark), left + box.wide + 8 - pen.measureText(words).width / 2);
       if (!said || Math.abs(at - saidAt) > half + 18) pen.fillText(words, at, middle);
