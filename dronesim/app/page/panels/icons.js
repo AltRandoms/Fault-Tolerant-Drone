@@ -3,7 +3,14 @@ const line = (d) => icon(d, "none");
 const outline = (d) => icon(d, "none").replace('stroke-width="1.75"', 'stroke-width="1.3"');
 const solid = (d) => icon(d, "currentColor");
 
+const little = (x, y, size) => `<g transform="translate(${x} ${y}) scale(${size})"><path d="M-5-2.4 5 2.4M5-2.4-5 2.4"/><ellipse cx="-6" cy="-3" rx="3.4" ry="1.6"/><ellipse cx="6" cy="-3" rx="3.4" ry="1.6"/><ellipse cx="-6" cy="3" rx="3.4" ry="1.6"/><ellipse cx="6" cy="3" rx="3.4" ry="1.6"/><path class="face" d="m0-2 3.4 2L0 2l-3.4-2z"/></g>`;
+const thin = (d) => outline(d).replace('stroke-width="1.3"', 'stroke-width="1.1"');
+
 export const ICONS = {
+  home: line('<path d="M4 11.5 12 5l8 6.5V20h-5.5v-5h-5v5H4z"/>'),
+  sandbox: thin(`${little(12, 9, 1)}<path d="m12 15 8 3-8 3-8-3z"/>`),
+  train: thin([6, 12, 18].flatMap((y) => [little(6.5, y, 0.5), little(17.5, y, 0.5)]).join("")),
+  compare: thin(`${little(5.8, 8, 0.56)}${little(18.2, 15, 0.56)}<path d="M12 3.5v17M2.5 20h6.6M14.9 20h6.6"/>`),
   drone: outline('<path class="face" d="m12 8.7 4.3 2.1-4.3 2.1-4.3-2.1z"/><path d="m7.7 10.8 4.3 2.1 4.3-2.1v2.4L12 15.3l-4.3-2.1zM12 12.9v2.4M8.6 10.4 6 8.2M15.4 10.4 18 8.2M8.6 13.7 6 16M15.4 13.7 18 16"/><ellipse cx="5.4" cy="7" rx="3.7" ry="1.7"/><ellipse cx="18.6" cy="7" rx="3.7" ry="1.7"/><ellipse cx="5.4" cy="17.2" rx="3.7" ry="1.7"/><ellipse cx="18.6" cy="17.2" rx="3.7" ry="1.7"/>'),
   motors: outline('<ellipse class="face" cx="12" cy="12" rx="5" ry="2.2"/><path d="M7 12v6.3c0 1.2 2.2 2.2 5 2.2s5-1 5-2.2V12M12 12V6.5"/><path d="M12 6.5C9 3.6 4.5 3.4 2.5 5.2c2.2 1.8 6.5 2.3 9.5 1.3M12 6.5c3 2.9 7.5 3.1 9.5 1.3-2.2-1.8-6.5-2.3-9.5-1.3"/>'),
   pilot: outline('<path class="face" d="m12 11.5 8.5 3.7L12 19l-8.5-3.8z"/><path d="M3.5 15.2v2.3L12 21.3l8.5-3.8v-2.3M12 19v2.3M12 15.2V8.6"/><circle cx="12" cy="5.6" r="3"/>'),

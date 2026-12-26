@@ -1,5 +1,5 @@
 import { ICONS } from "/panels/icons.js";
-import { make } from "/panels/settings.js";
+import { make } from "/panels/fields.js";
 
 const GROUPS = {
   "Fly": ["Hover", "Fly a route", "Land", "Start tilted", "Turn on the spot", "Spinning top"],
@@ -85,6 +85,7 @@ export function createMenu({ root, button, name, help }, { useScenario, reset, s
 
   return {
     get open() { return root.matches(":popover-open"); },
+    close() { if (root.matches(":popover-open")) root.hidePopover(); },
     show(title) {
       turnTo(title);
       if (!root.matches(":popover-open")) root.showPopover();

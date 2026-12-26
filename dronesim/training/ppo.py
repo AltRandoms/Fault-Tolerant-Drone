@@ -25,11 +25,13 @@ class Settings:
     coach_rate: float = 3e-3
     curiosity: float = 0.001
     largest_gradient: float = 1.0
+    width: int = 64
 
 
 @dataclass(frozen=True)
 class Practice:
     seen: torch.Tensor
+    known: torch.Tensor
     action: torch.Tensor
     chance: torch.Tensor
     middle: torch.Tensor
@@ -53,8 +55,8 @@ class PPO:
     def __init__(self, task, settings, seed=0):
         torch.manual_seed(seed)
         self.task, self.settings = task, settings
-        self.policy = Policy(task.seen, task.actions).to(task.device)
-        self.coach = Coach(task.seen).to(task.device)
+        self.policy = Policy(task.seen, task.actions, settings.width).to(task.device)
+        self.coach = Coach(task.known, settings.width).to(task.device)
         self.learner = torch.optim.Adam(self.policy.parameters(), lr=settings.learning_rate)
         self.coach_learner = torch.optim.Adam(self.coach.parameters(), lr=settings.coach_rate)
         self.fastest = settings.fastest_rate
@@ -63,22 +65,22 @@ class PPO:
     def practice(self):
         ticks = []
         for _ in range(self.settings.ticks):
-            seen = self.task.sees()
+            seen, known = self.task.sees(), self.task.knows()
             choices = self.policy.choices(seen)
             action = choices.sample()
             after = self.task.step(action)
             ticks.append((
-                seen, action, choices.log_prob(action).sum(1), choices.mean, choices.stddev,
-                self.coach(seen), self.coach(after.seen), after.reward, after.failed, after.finished,
+                seen, known, action, choices.log_prob(action).sum(1), choices.mean, choices.stddev,
+                self.coach(known), self.coach(after.known), after.reward, after.failed, after.finished,
             ))
         columns = [torch.stack(column) for column in zip(*ticks)]
-        seen, action, chance, middle, boldness, expected, expected_after, reward, failed, finished = columns
+        seen, known, action, chance, middle, boldness, expected, expected_after, reward, failed, finished = columns
         surprise = surprises(
             reward, expected, expected_after, failed, finished, self.settings.patience, self.settings.smoothing
         )
         result = expected + surprise
         surprise = (surprise - surprise.mean()) / (surprise.std() + 1e-8)
-        kept = (seen, action, chance, middle, boldness, expected, result, surprise)
+        kept = (seen, known, action, chance, middle, boldness, expected, result, surprise)
         return Practice(*(column.flatten(0, 1) for column in kept)), reward.mean()
 
     def step(self, learner, loss):
@@ -88,7 +90,7 @@ class PPO:
         learner.step()
 
     def coach_loss(self, practice, pick):
-        return (self.coach(practice.seen[pick]) - practice.result[pick]).square().mean()
+        return (self.coach(practice.known[pick]) - practice.result[pick]).square().mean()
 
     def policy_loss(self, practice, pick):
         settings = self.settings
@@ -126,12 +128,12 @@ class PPO:
         for pick in self.shuffled(practice, self.settings.coach_batches):
             self.step(self.coach_learner, self.coach_loss(practice, pick))
 
-    def train(self, report=None):
+    def train(self, report=None, done=0):
         self.task.stagger()
-        for number in range(1, self.settings.rounds + 1):
+        for number in range(done + 1, self.settings.rounds + 1):
             self.slow_down(1 - (number - 1) / self.settings.rounds)
             practice, reward = self.practice()
             self.improve(practice)
-            if report:
-                report(number, reward.item())
+            if report and report(number, reward.item()) is False:
+                break
         return self.policy

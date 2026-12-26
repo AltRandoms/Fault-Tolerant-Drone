@@ -1,15 +1,20 @@
 import { airOf, between, eventsOf, frameOf, pathOf, settledAxes, snappedAt, spotAt } from "/flight.js";
 import { createData } from "/panels/data.js";
+import { make } from "/panels/fields.js";
 import { ICONS } from "/panels/icons.js";
 import { calm, createLayout, recall, remember, startTooltips } from "/panels/layout.js";
 import { createMenu } from "/panels/menu.js";
-import { MOTOR_KEYS, createPanels, groupOf, make } from "/panels/settings.js";
+import { MOTOR_KEYS, createPanels, groupOf } from "/panels/settings.js";
 import { hexColor } from "/scene/renderer.js";
+import { createSections } from "/panels/sections.js";
 import { fontsReady } from "/panels/theme.js";
 import { METRICS, createTimeline } from "/panels/timeline.js";
+import { createTrain } from "/panels/train.js";
+import { VIEWS, idle } from "/scene/crowd.js";
 import { createViewport } from "/scene/viewport.js";
 
 const ACCENTS = { Red: "#e0312a", Blue: "#1f7fe8", Orange: "#f08a13", Green: "#25a65a" };
+const TOOLBAR = 50;
 const SAVED = "drone-sandbox";
 const COMFORT = "drone-comfort";
 const element = (id) => document.getElementById(id);
@@ -35,6 +40,7 @@ let warning = null;
 let notice = "";
 let waitingLong = false;
 let drift = [0, 0, 0];
+let hiddenEdges = { right: 0, bottom: 0 };
 const comfort = { calm: false, strong: false, large: false };
 const effects = { wind: true, path: true, blur: true, pieces: true };
 const loose = new Map();
@@ -46,6 +52,13 @@ const app = {
   follow: true,
   look: { accent: "Red", size: 3 },
   accents: ACCENTS,
+  views: VIEWS,
+  moving: (where) => (where === "train" ? train.moving() : where !== "sandbox" && !calm()),
+  poses(where, now) {
+    if (where === "train") return train.poses(now);
+    const waiting = idle(accent(), 7, now / 1000, calm());
+    return where === "menu-train" ? waiting.many() : waiting.one();
+  },
 
   locked: () => Boolean(result) && (playing || clock > 0),
   blocked(text = "Editing is locked during a flight. Press Esc to go back to the start.") {
@@ -182,11 +195,29 @@ const setting = (key) => sandbox.settings.find((item) => item.key === key);
 const defaults = () => Object.fromEntries(sandbox.settings.map((item) => [item.key, item.default]));
 const lastTime = () => result.time[result.time.length - 1];
 
+const accent = () => hexColor(ACCENTS[app.look.accent]);
 const viewport = createViewport(element("scene"), element("labels"), app);
 const timeline = createTimeline(element("timeline"), (time) => moveTo(time));
 const panels = createPanels({ items: element("items"), title: element("details-title"), search: element("search"), fields: element("fields"), groups: element("groups"), details: element("details") }, app);
 const data = createData(element("data"), make, (motor) => app.openMotor(motor));
 startTooltips(element("tip"));
+const train = createTrain({
+  page: element("train"), primary: element("train-play"), over: element("train-over"), phases: element("phases"), about: element("phase"), fields: element("train-fields"), card: element("train-card"),
+  status: element("train-status"), note: element("train-note"), watching: element("watching"), newest: element("newest"), graph: element("train-graph"), lamp: element("train-lamp"),
+}, { viewport, accent, refreshSwitch: (busy) => { element("busy").hidden = !busy; } });
+const sections = createSections({
+  menu: element("home"), toolbar: element("toolbar"), switcher: element("modes"), thumb: element("thumb"), last: element("last"),
+  pages: { menu: element("home"), sandbox: element("sandbox"), train: element("train") },
+}, {
+  viewport,
+  cover: hiddenBy,
+  enter(next, from) {
+    if (from === "sandbox") { setPlaying(false); menu.close(); }
+    if (next === "sandbox") layout?.apply(false);
+    if (next === "train") train.enter();
+  },
+  describe: (name) => (name === "train" ? train.describe() : `Sandbox, ${element("scenario").textContent}`),
+});
 const comfortSwitch = (label, key) => ({ label, get: () => comfort[key], set: (on) => setComfort({ [key]: on }) });
 const effectSwitch = (label, key) => ({ label, get: () => effects[key], set: (on) => { effects[key] = on; keepComfort(); } });
 const menu = createMenu({ root: element("menu"), button: element("menu-button"), name: element("scenario"), help: element("help-page") }, {
@@ -229,6 +260,8 @@ function setComfort(changes) {
   Object.assign(comfort, changes);
   Object.entries(comfort).forEach(([name, on]) => document.body.classList.toggle(name, on));
   layout?.apply(false);
+  sections.mark();
+  train.draw();
   keepComfort();
 }
 
@@ -334,7 +367,7 @@ function describe() {
     ? `Still flying after ${lastTime().toFixed(0)} s, never below ${lowest.toFixed(1)} m`
     : `${outcome} after ${impactTime.toFixed(1)} s at ${impactSpeed.toFixed(1)} m/s${problems.length ? `: ${problems.join(", ")}` : ""}`;
   element("status").textContent = element("status").dataset.tip = strong;
-  element("lamp").className = impactTime === null ? "flying" : outcome === "Crash" ? "crashed" : "landed";
+  element("lamp").className = `lamp ${impactTime === null ? "flying" : outcome === "Crash" ? "crashed" : "landed"}`;
   element("note").textContent = element("note").dataset.tip = note;
 }
 
@@ -389,7 +422,7 @@ function show() {
     path: pathOf(result),
     lastPath,
     frame,
-    accent: hexColor(ACCENTS[app.look.accent]),
+    accent: accent(),
     areas: values.mode === "Autopilot" ? values.route : [],
     reached: result.reached.map((when) => when !== null && when <= clock),
     selected,
@@ -406,7 +439,7 @@ function show() {
   timeline.update({ flight: result, clock, metric, events: eventsOf(result), motor: selected.kind === "motor" ? selected.index : null });
   data.update(result, frame);
   panels.picture({
-    accent: hexColor(ACCENTS[app.look.accent]),
+    accent: accent(),
     broken: [0, 1, 2, 3].filter(app.breaks),
     states: [0, 1, 2, 3].map(app.motorState),
     wear: MOTOR_KEYS.map((key) => values[`${key}_wear`] / 100),
@@ -472,6 +505,7 @@ function tick(now) {
     }
   }
   previous = now;
+  train.tick(now);
   viewport.paint();
   requestAnimationFrame(tick);
 }
@@ -511,6 +545,8 @@ document.addEventListener("change", (event) => { if (event.target.matches("selec
 document.addEventListener("keydown", (event) => {
   if (event.key === "Tab") document.body.classList.add("tabbing");
   if (menu.open) return;
+  if (sections.open === "menu" && !event.ctrlKey && !event.altKey && !event.metaKey) sections.key(event);
+  if (sections.open !== "sandbox") return;
   const typing = event.target.closest("input, select");
   if ((event.ctrlKey || event.metaKey) && /^[zy]$/i.test(event.key) && !typing) {
     event.preventDefault();
@@ -553,8 +589,17 @@ document.addEventListener("keydown", (event) => {
   if (action) { event.preventDefault(); action(); }
 });
 
+function hiddenBy(section) {
+  const [wide, high] = [element("work").clientWidth, element("work").clientHeight];
+  if (section === "menu") return innerWidth <= 860 ? [0, 0, 0, innerHeight * 0.56] : [Math.min(570, innerWidth * 0.44), 0, 0, 0];
+  if (section === "sandbox") return [0, TOOLBAR, hiddenEdges.right, hiddenEdges.bottom];
+  const lesson = element("lesson");
+  return lesson.offsetWidth >= wide ? [0, TOOLBAR, 0, lesson.offsetHeight] : [0, TOOLBAR, lesson.offsetWidth, Math.min(high, element("progress").offsetHeight)];
+}
+
 function arrange({ right, bottom, glide }) {
-  viewport?.cover(right, bottom, glide);
+  hiddenEdges = { right, bottom };
+  if (sections.open === "sandbox") viewport.cover(hiddenBy("sandbox"), glide);
   data.fit(element("work").clientWidth - right, element("work").clientHeight - bottom);
   if (sandbox) panels.marks();
 }
@@ -595,11 +640,13 @@ async function open() {
     onChange: arrange,
   });
   layout.apply(false);
-  fontsReady.then(() => { layout.apply(false); show(); });
   showScenario();
+  sections.start();
+  fontsReady.then(() => { layout.apply(false); sections.mark(); train.draw(); show(); });
   panels.refresh();
   run();
   requestAnimationFrame(tick);
+  await train.setup();
 }
 
 open();

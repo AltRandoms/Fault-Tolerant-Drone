@@ -158,12 +158,12 @@ def wind_at(wind, time, position):
 
 
 class WindField:
-    def __init__(self, winds, device="cpu"):
+    def __init__(self, winds, device="cpu", dtype=torch.float64):
         def column(values):
-            return torch.tensor(values, dtype=torch.float64, device=device)
+            return torch.tensor(values, dtype=dtype, device=device)
 
         self.still = all(wind.speed == 0 and wind.sudden_gust == 0 for wind in winds)
-        self.none = torch.zeros(len(winds), 5, dtype=torch.float64, device=device)
+        self.none = torch.zeros(len(winds), 5, dtype=dtype, device=device)
         if self.still:
             return
         self.speed = column([wind.speed for wind in winds])
@@ -178,7 +178,7 @@ class WindField:
         if self.gusty:
             seeds = [wind.seed if strength else 0 for wind, strength in zip(winds, strengths)]
             self.rate, self.size, self.phase = (
-                torch.as_tensor(part, dtype=torch.float64, device=device) for part in many_gust_waves(seeds)
+                torch.as_tensor(part, dtype=dtype, device=device) for part in many_gust_waves(seeds)
             )
             self.slope = self.size[2] * self.rate[:, 2]
             self.slope = self.slope / (1 + (4 * DRONE_SIZE * self.rate[:, 2] / math.pi) ** 2).sqrt()

@@ -47,7 +47,7 @@ def test_an_action_that_went_well_becomes_likelier():
     choices = learner.policy.choices(seen)
     before = choices.log_prob(action).sum(1).detach()
     middle, boldness = choices.mean.detach(), choices.stddev.detach()
-    practice = Practice(seen, action, before, middle, boldness, *[torch.ones(1)] * 3)
+    practice = Practice(seen, seen, action, before, middle, boldness, *[torch.ones(1)] * 3)
     loss, change = learner.policy_loss(practice, torch.tensor([0]))
     assert change.item() == pytest.approx(0, abs=1e-6)
     learner.step(learner.learner, loss)
@@ -60,7 +60,7 @@ def test_large_changes_stop_being_rewarded():
     seen, action = torch.zeros(1, 2), torch.tensor([[0.3]])
     choices = learner.policy.choices(seen)
     much_likelier = choices.log_prob(action).sum(1).detach() - 1
-    practice = Practice(seen, action, much_likelier, choices.mean.detach(), choices.stddev.detach(), *[torch.ones(1)] * 3)
+    practice = Practice(seen, seen, action, much_likelier, choices.mean.detach(), choices.stddev.detach(), *[torch.ones(1)] * 3)
     loss, _ = learner.policy_loss(practice, torch.tensor([0]))
     loss.backward()
     assert loss.item() == pytest.approx(-1.2)

@@ -1,4 +1,5 @@
 import { MOTOR_NAMES } from "/scene/drone.js";
+import { createFields, make } from "/panels/fields.js";
 import { ICONS, PICTURES } from "/panels/icons.js";
 import { createPicker } from "/panels/motors.js";
 
@@ -49,98 +50,21 @@ const HELP = {
   size: "Motor to opposite motor", facing: "Which way the front points", lean_side: "Right is positive", lean_forward: "Forward is positive", spin: "Counterclockwise is positive", wind_way: "0° is forward, 90° is right",
   wear_speed: "Counts until a motor fails", front: "50% is balanced", told: "Told: the recovery autopilot takes over",
 };
-const UNITS = { "hours per second": "h/s", "g of lift": "g", "m/s extra": "m/s", "× normal": "×", "× typical": "×" };
-
-export function make(tag, properties, ...children) {
-  const node = Object.assign(document.createElement(tag), properties);
-  node.append(...children);
-  return node;
-}
-
-function tidy(value, step) {
-  return Number((Math.round(value / step) * step).toFixed((String(step).split(".")[1] || "").length));
-}
-
 export function createPanels({ items, title, search, fields, groups, details }, app) {
   let settings = {};
-  let refreshers = [];
   let shown = "";
-  let nextId = 0;
   const closed = new Set();
   const folded = new Set(["motors"]);
   let shownChoice = "";
   const picker = createPicker(make, (motor) => app.toggleMotor(motor));
   const values = () => app.values;
+  const kit = createFields(() => app.settle());
+  const { number, row } = kit;
   const live = (node) => { node.dataset.live = ""; return node; };
   const lock = make("button", { className: "lock", type: "button", innerHTML: ICONS.lock, ariaLabel: "Stop to edit", onclick: () => app.stop() }, make("span", { textContent: "Stop to edit" }));
   lock.dataset.tip = "Settings are locked during a flight";
   lock.dataset.keys = "Esc";
   search.after(lock);
-
-  function number({ low, high, step, unit = "", wraps, axis, name, get, set }) {
-    const input = make("input", { type: "number", min: low, max: high, step: "any", id: `field-${nextId++}` });
-    if (name) input.setAttribute("aria-label", name);
-    const box = make("div", { className: axis ? "number axis" : "number" }, input);
-    if (axis) box.style.setProperty("--axis", axis);
-    if (unit) box.append(make("span", { textContent: UNITS[unit] || unit }));
-    const keep = (value) => Math.min(high, Math.max(low, tidy(wraps ? ((value % 360) + 360) % 360 : value, step)));
-    let grab = null;
-    input.onpointerdown = (event) => {
-      if (event.button !== 0 || document.activeElement === input) return;
-      event.preventDefault();
-      grab = { x: event.clientX, from: get(), moved: false };
-      input.setPointerCapture(event.pointerId);
-    };
-    input.onpointermove = (event) => {
-      if (!grab) return;
-      const across = event.clientX - grab.x;
-      if (!grab.moved && Math.abs(across) < 3) return;
-      grab.moved = true;
-      set(keep(grab.from + (across / Math.max(120, box.clientWidth)) * (high - low) * (axis ? 0.35 : 1)), true);
-    };
-    input.onpointerup = () => {
-      const done = grab;
-      grab = null;
-      if (!done) return;
-      if (done.moved) app.settle();
-      else { input.focus(); input.select(); }
-    };
-    input.onpointercancel = () => { if (grab?.moved) app.settle(); grab = null; };
-    input.onchange = () => {
-      if (input.value === "") refresh();
-      else { set(keep(Number(input.value)), false); input.value = get(); }
-    };
-    input.onkeydown = (event) => {
-      if (event.key === "Enter") input.blur();
-      if (event.key === "Escape") { input.value = get(); input.blur(); event.stopPropagation(); }
-      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-        event.preventDefault();
-        set(keep(get() + (event.key === "ArrowUp" ? step : -step)), false);
-        input.value = get();
-      }
-    };
-    refreshers.push(() => {
-      if (document.activeElement !== input) input.value = get();
-      box.style.setProperty("--share", (get() - low) / (high - low));
-    });
-    return { box, input };
-  }
-
-  function row(label, control, { target, back, visible, help } = {}) {
-    const name = target ? make("label", { htmlFor: target.id, textContent: label }) : make("span", { className: "label", textContent: label });
-    if (help && help !== label) name.dataset.tip = help;
-    const undo = back ? make("button", { className: "icon small back", type: "button", innerHTML: ICONS.back, onclick: back.run }) : make("span");
-    if (back) {
-      undo.setAttribute("aria-label", `${label}: back to ${back.text}`);
-      undo.dataset.tip = `Back to ${back.text}`;
-    }
-    const node = make("div", { className: "row" }, name, control, undo);
-    refreshers.push(() => {
-      if (visible) node.hidden = !visible();
-      if (back) undo.style.visibility = back.needed() ? "visible" : "hidden";
-    });
-    return node;
-  }
 
   function inUse(setting) {
     const [key, needed] = setting.only_when;
@@ -161,7 +85,7 @@ export function createPanels({ items, title, search, fields, groups, details }, 
     const choose = (option) => (motor < 0 ? app.set({ [key]: option }) : app.setMotors([motor], option === "Breaks"));
     options.back.run = () => choose(item.default);
     const buttons = item.options.map((option) => make("button", { textContent: option, onclick: () => choose(option) }));
-    refreshers.push(() => buttons.forEach((button, index) => button.setAttribute("aria-pressed", item.options[index] === values()[key])));
+    kit.watch(() => buttons.forEach((button, index) => button.setAttribute("aria-pressed", item.options[index] === values()[key])));
     const group = make("div", { className: "switch" }, ...buttons);
     group.setAttribute("role", "group");
     group.setAttribute("aria-label", item.label);
@@ -176,13 +100,13 @@ export function createPanels({ items, title, search, fields, groups, details }, 
       const [name, help] = TILES[key][option];
       const button = make("button", { className: "tile", type: "button", innerHTML: PICTURES[option], onclick: () => app.set({ [key]: option }) }, make("span", { textContent: name }));
       button.dataset.tip = help;
-      refreshers.push(() => button.setAttribute("aria-pressed", values()[key] === option));
+      kit.watch(() => button.setAttribute("aria-pressed", values()[key] === option));
       return button;
     });
     const group = make("div", { className: "tiles" }, make("span", { className: "label", textContent: SHORT[key] }), ...buttons);
     group.setAttribute("role", "group");
     group.setAttribute("aria-label", item.label);
-    refreshers.push(() => { group.hidden = !inUse(item); });
+    kit.watch(() => { group.hidden = !inUse(item); });
     return group;
   }
 
@@ -203,7 +127,7 @@ export function createPanels({ items, title, search, fields, groups, details }, 
     picker: () => {
       const all = (state) => () => app.setMotors([0, 1, 2, 3], state === "Breaks");
       const [repair, destroy] = [make("button", { textContent: "Repair all", onclick: all("Works") }), make("button", { textContent: "Break all", onclick: all("Breaks") })];
-      refreshers.push(() => {
+      kit.watch(() => {
         const broken = MOTOR_KEYS.filter((key) => values()[`${key}_state`] === "Breaks").length;
         [repair.disabled, destroy.disabled] = [!app.locked() && broken === 0, !app.locked() && broken === 4];
       });
@@ -215,7 +139,7 @@ export function createPanels({ items, title, search, fields, groups, details }, 
         button.style.setProperty("--swatch", color);
         button.setAttribute("aria-label", `${name} accents`);
         button.dataset.tip = name;
-        refreshers.push(() => button.setAttribute("aria-pressed", app.look.accent === name));
+        kit.watch(() => button.setAttribute("aria-pressed", app.look.accent === name));
         return button;
       });
       return live(row("Accent color", make("div", { className: "swatches" }, ...swatches)));
@@ -333,7 +257,7 @@ export function createPanels({ items, title, search, fields, groups, details }, 
     outline();
     if (key !== shown) {
       shown = key;
-      refreshers = [];
+      kit.clear();
       const names = { motor: `${MOTOR_NAMES[index]} motor`, area: `Area ${index + 1}` };
       const { name: groupName, icon, tone } = GROUPS[groupOf(kind)];
       details.style.setProperty("--tone", tone);
@@ -348,7 +272,7 @@ export function createPanels({ items, title, search, fields, groups, details }, 
       fields.replaceChildren(...(sections.length ? sections : [make("p", { className: "message", textContent: "No setting has that name. Try a word like wind, mass or delay." })]));
       fields.scrollTop = 0;
     }
-    refreshers.forEach((update) => update());
+    kit.refresh();
     const locked = app.locked();
     lock.hidden = !locked || kind === "look";
     search.hidden = !lock.hidden;

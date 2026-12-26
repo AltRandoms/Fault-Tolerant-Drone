@@ -10,20 +10,34 @@ from dronesim.training.replay import replayed
 @dataclass(frozen=True)
 class Outcome:
     seen: torch.Tensor
+    known: torch.Tensor
     reward: torch.Tensor
     failed: torch.Tensor
     finished: torch.Tensor
 
 
 class Task:
+    @property
+    def known(self):
+        return self.seen
+
+    def knows(self):
+        return self.sees()
+
     def __init__(self, count, device, seed):
         self.count, self.device = count, device
         self.chance = torch.Generator(device).manual_seed(seed)
         self.age = torch.zeros(count, dtype=torch.long, device=device)
+        self.endings = torch.zeros(2, dtype=torch.long, device=device)
         self.state = self.fresh()
 
     def around(self, most, columns=1):
         return (torch.rand(self.count, columns, device=self.device, generator=self.chance) * 2 - 1) * most
+
+    def count_endings(self):
+        counts = self.endings.tolist()
+        self.endings.zero_()
+        return counts
 
     def stagger(self):
         self.age = torch.randint(self.steps, (self.count,), device=self.device, generator=self.chance)
@@ -36,7 +50,8 @@ class Task:
         reward, failed = self.move(action)
         self.age = self.age + 1
         finished = failed | (self.age >= self.steps)
-        outcome = Outcome(self.sees(), reward, failed, finished)
+        self.endings += torch.stack([finished.sum(), failed.sum()])
+        outcome = Outcome(self.sees(), self.knows(), reward, failed, finished)
         self.restart(finished)
         return outcome
 
