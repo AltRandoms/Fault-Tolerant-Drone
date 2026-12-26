@@ -124,18 +124,23 @@ export function createTimeline(canvas, seek) {
     });
 
     const taken = [];
-    [...events].sort((a, b) => Boolean(b.inScene) - Boolean(a.inScene)).forEach(({ time, text }) => {
+    const rank = (event) => (event.end ? 2 : event.inScene ? 1 : 0);
+    [...events].sort((a, b) => rank(b) - rank(a)).forEach(({ time, text, end: last }) => {
+      const color = last && text === "Crash" ? "#ff8a78" : "#ffbe66";
       const at = Math.round(x(time)) + 0.5;
-      pen.strokeStyle = "rgba(255, 158, 26, 0.65)";
+      pen.strokeStyle = color;
+      pen.globalAlpha = 0.7;
       pen.lineWidth = 1;
       pen.beginPath(); pen.moveTo(at, top - 4); pen.lineTo(at, top + tall); pen.stroke();
+      pen.globalAlpha = 1;
       const size = pen.measureText(text).width;
       const middle = Math.min(left + wide - size / 2, Math.max(left + size / 2, at));
       const span = [middle - size / 2 - 4, middle + size / 2 + 4];
-      if (taken.some(([from, to]) => span[0] < to && span[1] > from)) return;
-      taken.push(span);
-      pen.fillStyle = "#ffbe66";
-      pen.fillText(text, middle, 10);
+      const line = [10, top + 8].find((level) => !taken.some(([from, to, used]) => used === level && span[0] < to && span[1] > from));
+      if (!line || (line !== 10 && tall < 40)) return;
+      taken.push([...span, line]);
+      pen.fillStyle = color;
+      pen.fillText(text, middle, line);
     });
 
     const head = x(clock);

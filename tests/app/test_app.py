@@ -166,13 +166,51 @@ def test_the_power_note_ignores_motors_that_quit():
 
 @pytest.mark.parametrize("scripted, time", [("front_left", 3), ("back_left", 6)])
 def test_the_autopilot_is_told_about_whichever_motor_fails_first(scripted, time):
-    result = run_example("Wear out", told="Told which motor", failure_time=time, **{f"{scripted}_state": "Breaks"})
+    result = run_example("Wear out", told="Told which motor", **{f"{scripted}_state": "Breaks", f"{scripted}_time": time})
     assert result["failureTime"] < 3
     assert min(result["height"][: int(5.9 / 0.005)]) > 5
 
 
+LATER_BREAK = {"back_right_state": "Breaks", "back_right_time": 6.32}
+
+
+def test_the_recovery_autopilot_survives_an_opposite_motor_breaking_later():
+    result = run_example("Recover from one", **LATER_BREAK)
+    assert result["failedAt"] == [None, 2, None, 6.32]
+    assert result["outcome"] == "Still flying"
+    assert min(result["height"]) > 5
+
+
+@pytest.mark.parametrize("name", ["Fly a route", "Recover from one", "Recover in wind", "One weak motor", "Land"])
+def test_breaking_a_motor_never_changes_what_already_happened(name):
+    before, after = run_example(name, duration=8), run_example(name, duration=8, **LATER_BREAK)
+    frame = int(6.32 / 0.005) + 1
+    for reading in ("side", "forward", "height", "axes"):
+        assert before[reading][:frame] == after[reading][:frame]
+    assert before["side"] != after["side"]
+
+
+def test_a_told_pilot_lands_normally_until_the_motor_breaks():
+    landing = run_example("Land", told="Told which motor", duration=8)
+    broken = run_example("Land", told="Told which motor", duration=8, **LATER_BREAK)
+    frame = int(6.32 / 0.005) + 1
+    assert landing["height"][:frame] == broken["height"][:frame]
+    assert landing["height"][frame] < 2
+
+
+def test_a_break_planned_after_the_flight_does_not_count():
+    result = run("three_d", duration=5, front_left_state="Breaks", front_left_time=9)
+    assert result["failed"] == [] and "After the failure" not in result["power_note"]
+
+
+def test_a_later_break_it_cannot_handle_is_explained():
+    result = run_example("Recover from one", back_left_state="Breaks", back_left_time=6)
+    assert result["outcome"] == "Crash"
+    assert "can't handle the later failure" in result["power_note"]
+
+
 def test_a_failure_after_landing_does_not_count():
-    result = run_example("Wear out", back_left_state="Breaks", failure_time=6)
+    result = run_example("Wear out", back_left_state="Breaks", back_left_time=6)
     assert result["impactTime"] < 6
     assert result["failed"] == [1]
     assert "After the failure, it needs at least" in result["power_note"]

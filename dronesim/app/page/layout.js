@@ -75,8 +75,9 @@ export function createLayout({ work, side, handles, toggles, onChange }) {
       start: () => fit(key, state[key]),
       move: (from, dx, dy) => {
         const wanted = from + dx * x + dy * y;
-        state[key] = fit(key, wanted);
-        if (key !== "outliner") state[`${key}Open`] = wanted > LIMITS[key][0] * 0.55;
+        const shut = key !== "outliner" && wanted <= LIMITS[key][0] * 0.55;
+        state[key] = shut ? from : fit(key, wanted);
+        if (key !== "outliner") state[`${key}Open`] = !shut;
         apply(false);
       },
       end: () => remember(SAVED, state),

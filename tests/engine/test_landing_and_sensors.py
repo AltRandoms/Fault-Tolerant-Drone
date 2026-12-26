@@ -168,7 +168,7 @@ def test_one_drones_sensors_do_not_change_another():
 
 @pytest.mark.parametrize("lost, wind", [((), 0), ((), 5), ((1,), 0), ((2,), 0), ((0, 2), 0)])
 def test_the_autopilots_can_land_gently(lost, wind):
-    drone, failure = typical(), Failure(lost, 1)
+    drone, failure = typical(), Failure(lost, 0)
     steer = recovery_autopilot(drone, (0, 0, 10), failure, land=True, control_delay=0.01).steer
     flight = fly_quick(drone, Start(), steer, 20, failure, wind=Wind(wind, 90, seed=1), **REALISTIC)
     assert flight.impact is not None
@@ -193,7 +193,7 @@ def test_landing_from_the_top_of_the_arena_takes_less_than_20_seconds():
 
 @pytest.mark.parametrize("height", [8, 10])
 def test_a_late_noticed_front_failure_recovers_before_descending(height):
-    drone, failure = typical(), Failure((1,), 1)
+    drone, failure = typical(), Failure((1,), 0)
     steer = recovery_autopilot(drone, (0, 0, height), failure, 0.05, land=True, control_delay=0.01).steer
     flight = fly_quick(drone, Start((0, 0, height)), steer, 20, failure, **REALISTIC)
     assert landing_problems(*touchdown(rows(flight.impact))[0].tolist()) == []

@@ -29,7 +29,7 @@ const EVERYTHING = [...Object.keys(READINGS), MOTORS];
 
 export function createData(root, make, pick) {
   const saved = recall(SAVED);
-  const state = { x: EDGE, y: EDGE, width: 224, open: innerWidth >= 700, show: EVERYTHING };
+  const state = { x: EDGE, y: EDGE, width: 224, open: null, show: EVERYTHING };
   ["x", "y", "width"].forEach((key) => { if (Number.isFinite(saved[key])) state[key] = saved[key]; });
   if (typeof saved.open === "boolean") state.open = saved.open;
   if (Array.isArray(saved.show)) state.show = EVERYTHING.filter((name) => saved.show.includes(name));
@@ -37,6 +37,8 @@ export function createData(root, make, pick) {
   const room = { wide: Infinity, high: Infinity };
   let latest = null;
   let choosing = false;
+
+  const opened = () => state.open ?? room.wide >= 620;
 
   const button = (icon, label) => {
     const node = make("button", { className: "icon small", type: "button", innerHTML: ICONS[icon] });
@@ -90,20 +92,20 @@ export function createData(root, make, pick) {
     gauges.hidden = !state.show.includes(MOTORS);
     menu.hidden = !choosing;
     choose.setAttribute("aria-pressed", choosing);
-    root.classList.toggle("shrunk", !state.open);
-    card.inert = !state.open;
-    chip.inert = state.open;
+    root.classList.toggle("shrunk", !opened());
+    card.inert = !opened();
+    chip.inert = opened();
     card.style.maxHeight = `${Math.max(120, room.high - 2 * EDGE)}px`;
-    const [wide, high] = state.open ? [width, card.offsetHeight] : [40, 40];
+    const [wide, high] = opened() ? [width, card.offsetHeight] : [40, 40];
     const x = Math.max(EDGE, Math.min(room.wide - wide - EDGE, state.x));
     const y = Math.max(EDGE, Math.min(room.high - high - EDGE, state.y));
     root.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
-    if (latest && state.open) update(...latest);
+    if (latest && opened()) update(...latest);
     return [x, y];
   }
 
   let travelled = false;
-  const open = (value) => { travelled = false; state.open = value; keep(); apply(); (value ? shrink : chip).focus({ preventScroll: true }); };
+  const open = (value, focus = true) => { travelled = false; state.open = value; keep(); apply(); if (focus) (value ? shrink : chip).focus({ preventScroll: true }); };
   shrink.onclick = () => open(false);
   choose.onclick = () => { choosing = !choosing; apply(); };
   const moving = {
@@ -127,7 +129,7 @@ export function createData(root, make, pick) {
 
   function update(flight, frame) {
     latest = [flight, frame];
-    if (!state.open) return;
+    if (!opened()) return;
     outputs.forEach(({ name, value, unit }) => { [value.textContent, unit.textContent] = READINGS[name](flight, frame); });
     meters.forEach(({ motor, value, meter }) => {
       const broken = flight.failed.includes(motor) && flight.time[frame] >= flight.failedAt[motor] - 1e-9;
@@ -140,6 +142,7 @@ export function createData(root, make, pick) {
 
   return {
     update,
+    toggle: () => open(!opened(), false),
     fit(wide, high) { Object.assign(room, { wide, high }); apply(); },
   };
 }

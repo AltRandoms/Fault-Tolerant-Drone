@@ -26,8 +26,14 @@ let wanted = null;
 let retry = null;
 let settled = null;
 let history = [];
+let undone = [];
 let metric = "Height";
 let followNext = true;
+let wasLocked = false;
+let warning = null;
+let notice = "";
+let waitingLong = false;
+const loose = new Map();
 const caches = new WeakMap();
 
 const app = {
@@ -38,7 +44,15 @@ const app = {
   look: { accent: "Red", size: 3 },
   accents: ACCENTS,
 
-  set(changes, dragging = false) {
+  locked: () => Boolean(result) && (playing || clock > 0),
+  blocked(text = "Editing is locked during a flight. Press Esc to go back to the start.") {
+    notice = text;
+    clearTimeout(warning);
+    warning = setTimeout(() => { warning = null; show(); }, 2600);
+    show();
+  },
+  set(changes, dragging = false, live = false) {
+    if (app.locked() && !live) { app.blocked(); return; }
     app.values = { ...app.values, ...changes };
     if (!dragging) app.settle();
     showScenario();
@@ -50,6 +64,7 @@ const app = {
     const now = JSON.stringify(app.values);
     if (now === settled) return;
     history = [...history.slice(-99), settled];
+    undone = [];
     settled = now;
     lastPath = null;
     save();
@@ -69,21 +84,65 @@ const app = {
   },
   sideOpen: () => layout?.sideOpen ?? true,
   openGroup(group) {
-    const same = groupOf(app.selected.kind) === group;
+    const same = app.selected.kind === group && !element("search").value;
     if (same && layout.sideOpen) { layout.open("side", false); return; }
     if (!same) app.select({ kind: group });
     layout.open("side", true);
   },
+  stop: () => moveTo(0),
   setTool(tool) {
+    if (tool === "area" && app.locked()) { app.blocked(); return; }
     app.tool = tool;
     ["select", "area"].forEach((name) => element(`tool-${name}`).setAttribute("aria-pressed", name === tool));
     show();
   },
-  toggleMotor(motor) {
-    const key = `${MOTOR_KEYS[motor]}_state`;
-    app.set({ [key]: app.values[key] === "Breaks" ? "Works" : "Breaks" });
+  planned: (motor) => app.values[`${MOTOR_KEYS[motor]}_state`] === "Breaks",
+  breaks(motor) {
+    if (!app.locked()) return app.planned(motor);
+    return loose.has(motor) || (result.failedAt[motor] !== null && clock >= result.failedAt[motor] - 1e-9);
+  },
+  motorState(motor) {
+    const key = MOTOR_KEYS[motor];
+    const planned = app.planned(motor) && `${app.values[`${key}_time`]} s`;
+    if (app.locked() && app.breaks(motor)) {
+      const worn = !loose.has(motor) && (!planned || result.failedAt[motor] < app.values[`${key}_time`] - 1e-9);
+      return worn ? `Wore out at ${result.failedAt[motor].toFixed(1)} s` : `Broke at ${planned}`;
+    }
+    return planned ? `Breaks at ${planned}` : app.values[`${key}_wear`] ? `${app.values[`${key}_wear`]}% worn` : "Works";
+  },
+  openMotor(motor) {
+    app.select({ kind: "motor", index: motor });
+    layout.open("side", true);
+  },
+  toggleMotor(motor) { app.setMotors([motor], !app.breaks(motor)); },
+  setMotors(chosen, broken) {
+    const flying = app.locked();
+    const changing = chosen.filter((motor) => app.breaks(motor) !== broken);
+    const motors = changing.filter((motor) => broken || app.planned(motor));
+    if (!motors.length) {
+      if (changing.length) app.blocked("That motor wore out by itself. Press Esc, then lower its wear.");
+      return;
+    }
+    if (flying && broken && clock >= Math.min(lastTime(), result.impactTime ?? Infinity)) {
+      app.blocked("This flight is over. Press Esc to go back to the start.");
+      return;
+    }
+    const changes = {};
+    if (flying && !broken) {
+      moveTo(Math.min(clock, ...motors.map((motor) => app.values[`${MOTOR_KEYS[motor]}_time`])));
+    } else if (flying) {
+      clock = Math.floor(clock * 100 + 1e-6) / 100;
+      motors.forEach((motor) => loose.set(motor, 0));
+    }
+    motors.forEach((motor) => {
+      changes[`${MOTOR_KEYS[motor]}_state`] = broken ? "Breaks" : "Works";
+      if (flying && broken) changes[`${MOTOR_KEYS[motor]}_time`] = clock;
+      if (!broken) changes[`${MOTOR_KEYS[motor]}_time`] = setting(`${MOTOR_KEYS[motor]}_time`).default;
+    });
+    app.set(changes, false, true);
   },
   addArea(area) {
+    if (app.locked()) { app.blocked(); return; }
     if (app.values.route.length >= setting("route").most) return;
     app.set({ route: [...app.values.route, area.map((value) => round(value, 0.1))] });
     app.select({ kind: "area", index: app.values.route.length - 1 });
@@ -95,6 +154,7 @@ const app = {
     app.set({ route: app.values.route.map((area, at) => (at === index ? [...area.slice(0, 3), round(radius, 0.1)] : area)) }, true);
   },
   removeArea(index) {
+    if (app.locked()) { app.blocked(); return; }
     app.selected = app.values.route.length > 1 ? { kind: "area", index: Math.max(0, index - 1) } : { kind: "route" };
     app.set({ route: app.values.route.filter((_, at) => at !== index) });
   },
@@ -105,9 +165,6 @@ const app = {
     app.set({ route });
   },
   liftDrone(spot) {
-    followNext = false;
-    clock = 0;
-    setPlaying(false);
     app.moveDrone(spot);
   },
   moveDrone(spot) {
@@ -127,9 +184,8 @@ const spotAt = (flight, frame) => [flight.side[frame], flight.forward[frame], fl
 const viewport = createViewport(element("scene"), element("labels"), app);
 const timeline = createTimeline(element("timeline"), (time) => moveTo(time));
 const panels = createPanels({ items: element("items"), title: element("details-title"), search: element("search"), fields: element("fields"), groups: element("groups"), details: element("details") }, app);
-const data = createData(element("data"), make, (motor) => app.select({ kind: "motor", index: motor }));
+const data = createData(element("data"), make, (motor) => app.openMotor(motor));
 startTooltips(element("tip"));
-
 
 function save() {
   remember(SAVED, { values: app.values, look: app.look, follow: app.follow, metric });
@@ -147,20 +203,28 @@ function showScenario() {
   element("scenario").value = match ? match[0] : "Custom";
 }
 
-function useScenario(changes) {
+function useScenario(changes, play = true) {
   app.values = { ...defaults(), ...changes };
   if (["area", "motor"].includes(app.selected.kind)) app.selected = { kind: groupOf(app.selected.kind) };
   app.settle();
   showScenario();
   panels.refresh();
-  clock = 0;
-  run({ play: true, fit: true });
+  moveTo(0);
+  run({ play, fit: true });
 }
 
-function undo() {
-  if (!history.length) return;
-  settled = history.pop();
+function travel(from, to) {
+  if (!from.length) return;
+  const before = app.values;
+  to.push(settled);
+  settled = from.pop();
   app.values = JSON.parse(settled);
+  if (app.locked()) {
+    const changed = Object.keys(before).filter((key) => JSON.stringify(before[key]) !== JSON.stringify(app.values[key]));
+    const motors = MOTOR_KEYS.filter((key) => changed.some((name) => name === `${key}_state` || name === `${key}_time`));
+    const onlyMotors = changed.every((name) => /_(state|time)$/.test(name) && MOTOR_KEYS.some((key) => name.startsWith(key)));
+    moveTo(onlyMotors ? Math.min(clock, ...motors.flatMap((key) => [before, app.values].filter((set) => set[`${key}_state`] === "Breaks").map((set) => set[`${key}_time`]))) : 0);
+  }
   if (app.selected.kind === "area" && app.selected.index >= app.values.route.length) app.selected = { kind: "route" };
   element("undo").disabled = !history.length;
   save();
@@ -169,6 +233,9 @@ function undo() {
   run();
   show();
 }
+
+const undo = () => travel(history, undone);
+const redo = () => travel(undone, history);
 
 function run({ play = false, fit = false } = {}) {
   clearTimeout(retry);
@@ -181,7 +248,7 @@ async function calculate() {
   while (wanted) {
     const job = wanted;
     wanted = null;
-    const slow = setTimeout(() => { element("status").textContent = "Calculating the flight"; }, 400);
+    const slow = setTimeout(() => { waitingLong = true; element("status").textContent = "Calculating the flight"; show(); }, 300);
     try {
       const response = await fetch("/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lab: lab.key, settings: job.values }) });
       const answer = await response.json();
@@ -197,9 +264,11 @@ async function calculate() {
       }
     } finally {
       clearTimeout(slow);
+      waitingLong = false;
     }
   }
   calculating = false;
+  show();
 }
 
 function accept(answer, job) {
@@ -207,7 +276,7 @@ function accept(answer, job) {
   if (result && !viewport.busy && !lastPath) lastPath = pathOf(result);
   if (first || job.fit) lastPath = null;
   result = answer;
-  if (job.play || playing) clock = 0;
+  if (job.play) clock = 0;
   clock = Math.min(clock, lastTime());
   if (job.play) setPlaying(true);
   describe();
@@ -225,7 +294,7 @@ function describe() {
   const strong = impactTime === null
     ? `Still flying after ${lastTime().toFixed(0)} s, never below ${lowest.toFixed(1)} m`
     : `${outcome} after ${impactTime.toFixed(1)} s at ${impactSpeed.toFixed(1)} m/s${problems.length ? `: ${problems.join(", ")}` : ""}`;
-  element("status").textContent = strong;
+  element("status").textContent = element("status").dataset.tip = strong;
   element("lamp").className = impactTime === null ? "flying" : outcome === "Crash" ? "crashed" : "landed";
   element("note").textContent = element("note").dataset.tip = note;
 }
@@ -253,7 +322,7 @@ function eventsOf(flight) {
     flight.failed.forEach((motor) => times.set(flight.failedAt[motor], [...(times.get(flight.failedAt[motor]) || []), motor]));
     times.forEach((motors, time) => events.push({ time, text: motors.length === 1 ? `${MOTOR_NAMES[motors[0]]} breaks` : `${motors.length} motors break`, inScene: true }));
     flight.reached.forEach((time, index) => { if (time !== null) events.push({ time, text: `Area ${index + 1}` }); });
-    if (flight.impactTime !== null) events.push({ time: flight.impactTime, text: flight.outcome === "Crash" ? "Crash" : "Landed", inScene: true });
+    if (flight.impactTime !== null) events.push({ time: flight.impactTime, text: flight.outcome === "Crash" ? "Crash" : "Landed", inScene: true, end: true });
     return events.sort((a, b) => a.time - b.time).map((event) => ({ ...event, spot: spotAt(flight, frameOf(flight, event.time)) }));
   });
 }
@@ -265,17 +334,17 @@ function snappedAt(flight, frame) {
 
 function breaksAt(flight, frame) {
   const snapped = snappedAt(flight, frame);
-  return [...flight.failed, ...snapped].map((motor) => {
+  const early = [...loose.keys()].filter((motor) => !flight.failed.includes(motor));
+  return [...flight.failed, ...early, ...snapped].map((motor) => {
     const crash = snapped.includes(motor);
-    const time = crash ? flight.impactTime : flight.failedAt[motor];
+    const time = crash ? flight.impactTime : early.includes(motor) ? clock : flight.failedAt[motor];
     const start = Math.max(1, frameOf(flight, time));
     const [now, before] = [spotAt(flight, start), spotAt(flight, start - 1)];
-    return { motor, age: flight.time[frame] - time, from: { spot: now, axes: flight.axes[start], speed: now.map((value, axis) => (crash ? 0 : (value - before[axis]) / flight.time[1])) } };
+    return { motor, age: flight.time[frame] - time + (loose.get(motor) || 0), from: { spot: now, axes: flight.axes[start], speed: now.map((value, axis) => (crash ? 0 : (value - before[axis]) / flight.time[1])) } };
   });
 }
 
-function settledAxes(flight, frame, time) {
-  const axes = flight.axes[frame];
+function settledAxes(flight, axes, time) {
   if (flight.impactTime === null || time <= flight.impactTime) return axes;
   const share = Math.min(1, (time - flight.impactTime) / SETTLE_TIME) ** 2;
   const [x, y, z] = axes.map((row) => row[2]);
@@ -292,21 +361,48 @@ function settledAxes(flight, frame, time) {
   return turn.map((row) => [0, 1, 2].map((column) => row.reduce((sum, value, index) => sum + value * axes[index][column], 0)));
 }
 
+function between(flight, time) {
+  const frame = frameOf(flight, time);
+  const next = Math.min(frame + 1, flight.time.length - 1);
+  const share = next === frame ? 0 : Math.min(1, Math.max(0, (time - flight.time[frame]) / flight.time[1]));
+  const mix = (a, b) => a + (b - a) * share;
+  const turns = cached(flight, "turns", () => propellerTurns(flight));
+  const row = (index) => flight.axes[frame][index].map((value, column) => mix(value, flight.axes[next][index][column]));
+  const long = (v) => { const size = Math.hypot(...v) || 1; return v.map((value) => value / size); };
+  const first = long(row(0));
+  const second = row(1);
+  const lean = second.reduce((sum, value, index) => sum + value * first[index], 0);
+  const across = long(second.map((value, index) => value - lean * first[index]));
+  const [a, b] = [first, across];
+  const third = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  return {
+    spot: spotAt(flight, frame).map((value, axis) => mix(value, spotAt(flight, next)[axis])),
+    axes: share ? [first, across, third] : flight.axes[frame],
+    turns: turns[frame].map((value, motor) => mix(value, turns[next][motor])),
+  };
+}
+
 function show() {
   if (!result || !viewport) return;
   const { values, selected } = app;
   const frame = frameOf(result, clock);
-  const waiting = clock === 0 && !playing;
-  const spot = waiting ? [values.start_side, values.start_forward, values.height] : spotAt(result, frame);
-  const time = result.time[frame];
-  const turns = cached(result, "turns", () => propellerTurns(result));
+  const waiting = !app.locked();
+  if (waiting === wasLocked) {
+    wasLocked = !waiting;
+    if (wasLocked && app.tool === "area") app.setTool("select");
+    document.body.classList.toggle("locked", wasLocked);
+    element("tool-area").disabled = wasLocked;
+    panels.refresh();
+  }
+  const now = between(result, clock);
+  const spot = waiting ? [values.start_side, values.start_forward, values.height] : now.spot;
   viewport.update({
     drone: {
       spot,
-      axes: settledAxes(result, frame, clock),
+      axes: settledAxes(result, now.axes, clock),
       power: result.power[frame],
-      turns: turns[frame],
-      failed: result.failed.filter((motor) => time >= result.failedAt[motor] - 1e-9),
+      turns: now.turns,
+      failed: waiting ? [] : [0, 1, 2, 3].filter(app.breaks),
       snapped: snappedAt(result, frame),
       wear: result.ages?.[frame],
       breaks: breaksAt(result, frame),
@@ -323,7 +419,7 @@ function show() {
     newHeight: values.route.length ? values.route[values.route.length - 1][2] : values.height,
     look: { size: app.look.size * (values.size / 350) },
     events: eventsOf(result).filter((event) => event.inScene && (waiting ? event.time === result.impactTime : event.time <= clock)),
-    planned: waiting ? MOTOR_KEYS.flatMap((key, motor) => (values[`${key}_state`] === "Breaks" ? [{ motor, text: `Breaks at ${values.failure_time} s` }] : [])) : [],
+    planned: waiting ? MOTOR_KEYS.flatMap((key, motor) => (values[`${key}_state`] === "Breaks" ? [{ motor, text: app.motorState(motor) }] : [])) : [],
     wind: result.wind[frame],
     time: clock,
   }, app.follow && followNext);
@@ -332,15 +428,17 @@ function show() {
   data.update(result, frame);
   panels.picture({
     accent: hexColor(ACCENTS[app.look.accent]),
-    broken: [0, 1, 2, 3].filter((motor) => values[`${MOTOR_KEYS[motor]}_state`] === "Breaks"),
+    broken: [0, 1, 2, 3].filter(app.breaks),
+    states: [0, 1, 2, 3].map(app.motorState),
     wear: MOTOR_KEYS.map((key) => values[`${key}_wear`] / 100),
-    time: values.failure_time,
-    turns: turns[frame],
+    turns: now.turns,
     power: result.power[frame],
   });
   element("clock").textContent = `${clock.toFixed(2)} s of ${lastTime().toFixed(0)} s`;
   element("stop").disabled = waiting;
-  element("hint").textContent = app.tool === "area" ? "Click to add an area, or drag to set its size. Press 1 when you are done."
+  element("hint").classList.toggle("warn", Boolean(warning && !waiting));
+  element("hint").textContent = warning && !waiting ? notice
+    : waitingLong && !waiting ? "Working out what happens next" : app.tool === "area" ? "Click to add an area, or drag to set its size. Press 1 when you are done."
     : selected.kind === "motor" ? "Double-click a motor to break or repair it."
       : waiting ? "Drag the drone or an arrow to move it. Drag empty space to look around, scroll to zoom." : "";
 }
@@ -359,7 +457,7 @@ function setPlaying(value) {
 
 function togglePlay() {
   if (!result) return;
-  if (!playing && clock >= lastTime()) clock = 0;
+  if (!playing && clock >= lastTime()) moveTo(0);
   setPlaying(!playing);
   show();
 }
@@ -367,13 +465,21 @@ function togglePlay() {
 function moveTo(time) {
   if (!result) return;
   clock = Math.min(lastTime(), Math.max(0, time));
+  loose.clear();
+  clearTimeout(warning);
+  warning = null;
   setPlaying(false);
   show();
 }
 
 function tick(now) {
-  if (playing && result) {
-    clock = Math.min(lastTime(), clock + Math.min((now - previous) / 1000, 0.1) * Number(element("pace").value));
+  const passed = Math.min((now - previous) / 1000, 0.1);
+  if (loose.size && (!playing || calculating) && Math.min(...loose.values()) < 7) {
+    loose.forEach((age, motor) => loose.set(motor, age + passed));
+    show();
+  }
+  if (playing && result && !calculating) {
+    clock = Math.min(lastTime(), clock + passed * Number(element("pace").value));
     if (clock >= lastTime()) setPlaying(false);
     show();
   }
@@ -395,27 +501,65 @@ element("follow").onclick = () => { setFollow(!app.follow); save(); };
 element("focus").onclick = () => viewport.focus();
 element("overview").onclick = fitView;
 element("undo").onclick = undo;
-element("reset").onclick = () => useScenario({});
+element("reset").onclick = () => useScenario({}, false);
 element("scenario").onchange = (event) => { if (lab.presets[event.target.value]) useScenario(lab.presets[event.target.value]); };
 element("metric").onchange = (event) => { metric = event.target.value; save(); show(); };
 
+function changePace(way) {
+  const pace = element("pace");
+  pace.selectedIndex = Math.max(0, Math.min(pace.options.length - 1, pace.selectedIndex + way));
+}
+
+function jump(way) {
+  if (!result) return;
+  const times = eventsOf(result).map((event) => event.time);
+  const next = way > 0 ? times.find((time) => time > clock + 0.006) : times.reverse().find((time) => time < clock - 0.006);
+  moveTo(next ?? (way > 0 ? lastTime() : 0));
+}
+
+document.addEventListener("click", (event) => { if (event.detail > 0 && document.activeElement?.matches("button, summary")) document.activeElement.blur(); });
+document.addEventListener("change", (event) => { if (event.target.matches("select")) event.target.blur(); });
+
+element("keys").onclick = () => element("shortcuts").showModal();
+element("shortcuts").onclick = (event) => { if (event.target === event.currentTarget) event.currentTarget.close(); };
+
 document.addEventListener("keydown", (event) => {
+  if (element("shortcuts").open) return;
   const typing = event.target.closest("input, select");
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && !typing) { event.preventDefault(); undo(); return; }
+  if ((event.ctrlKey || event.metaKey) && /^[zy]$/i.test(event.key) && !typing) {
+    event.preventDefault();
+    if (event.shiftKey || event.key.toLowerCase() === "y") redo();
+    else undo();
+    return;
+  }
   if (event.ctrlKey || event.altKey || event.metaKey || typing) return;
   if (event.key === " " && event.target.closest("button, summary")) return;
   const { selected } = app;
+  const corner = { Numpad7: 1, Numpad9: 0, Numpad1: 2, Numpad3: 3 }[event.code];
+  if (corner !== undefined && !event.shiftKey) { event.preventDefault(); app.toggleMotor(corner); return; }
   const actions = {
     " ": togglePlay,
     Escape: () => (app.tool === "area" ? app.setTool("select") : moveTo(0)),
-    ArrowLeft: () => moveTo(clock - 0.05),
-    ArrowRight: () => moveTo(clock + 0.05),
+    ArrowLeft: () => moveTo(clock - (event.shiftKey ? 1 : 0.05)),
+    ArrowRight: () => moveTo(clock + (event.shiftKey ? 1 : 0.05)),
+    ",": () => jump(-1),
+    ".": () => jump(1),
+    "[": () => changePace(-1),
+    "]": () => changePace(1),
+    r: () => { if (result) { moveTo(0); togglePlay(); } },
+    c: () => element("follow").click(),
+    g: () => layout.open("graph"),
+    l: () => data.toggle(),
+    "?": () => element("keys").click(),
     1: () => app.setTool("select"),
     2: () => app.setTool("area"),
     f: () => viewport.focus(),
     Home: fitView,
     s: () => layout.open("side"),
-    b: () => { if (selected.kind === "motor") app.toggleMotor(selected.index); },
+    b: () => {
+      const motor = viewport.motorUnderPointer ?? (selected.kind === "motor" ? selected.index : null);
+      if (motor !== null) app.toggleMotor(motor);
+    },
     Delete: () => { if (selected.kind === "area") app.removeArea(selected.index); },
   };
   const action = actions[event.key.length === 1 ? event.key.toLowerCase() : event.key];
@@ -425,7 +569,7 @@ document.addEventListener("keydown", (event) => {
 function arrange({ right, bottom, glide }) {
   viewport?.cover(right, bottom, glide);
   data.fit(element("work").clientWidth - right, element("work").clientHeight - bottom);
-  if (lab) panels.refresh();
+  if (lab) panels.marks();
 }
 
 async function open() {

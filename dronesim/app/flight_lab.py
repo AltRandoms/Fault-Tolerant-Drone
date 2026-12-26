@@ -29,7 +29,7 @@ from dronesim.engine.wind import Wind
 from dronesim.engine.drone import Drone, Failure, Start
 from dronesim.pilots.ordinary import pid_autopilot
 from dronesim.engine.quick_drone import axes_of, fly_quick
-from dronesim.pilots.recovery import recovery_autopilot
+from dronesim.pilots.recovery import staged_recovery
 from dronesim.pilots.route import Route
 
 MOTORS = ("front_right", "front_left", "back_left", "back_right")
@@ -68,7 +68,10 @@ SETTINGS = (
         Choice(f"{motor}_state", f"{name} motor", ("Works", "Breaks"), "Works", "Failure")
         for motor, name in zip(MOTORS, MOTOR_NAMES)
     ),
-    Slider("failure_time", "Break time", 0, 30, 0.1, 2, "s", "Failure"),
+    *(
+        Slider(f"{motor}_time", f"{name} breaks at", 0, 60, 0.01, 2, "s", "Failure", (f"{motor}_state", "Breaks"))
+        for motor, name in zip(MOTORS, MOTOR_NAMES)
+    ),
     Choice("told", "Autopilot after a failure", ("Not told", "Told which motor"), "Not told", "Failure", PILOT),
     Slider("notice", "Time to notice the failure", 0, 1, 0.01, 0, "s", "Failure", TOLD),
     Slider("control_delay", "Control delay", 0, 50, 5, 10, "ms", "Sensors and delay", PILOT),
@@ -119,10 +122,10 @@ PRESETS = {
         **breaking("front_left"),
         **TOLD_PILOT,
         "route": LOOP,
-        "failure_time": 4,
+        "front_left_time": 4,
         "duration": 40,
     },
-    "Land on two motors": {**OPPOSITE, **TOLD_PILOT, "goal": "Land"},
+    "Land on two motors": {**OPPOSITE, **TOLD_PILOT, "goal": "Land", "route": [[10, 8, 14, 2]]},
     "Calm day": {"wind": 1.5},
     "Windy day": {"wind": 8},
     "Sudden gust": {"wind": 3, "sudden": 12},
@@ -141,7 +144,8 @@ PRESETS = {
         **OPPOSITE,
         "mode": "Fixed power",
         "front": 50,
-        "failure_time": 0,
+        "front_right_time": 0,
+        "back_left_time": 0,
         "front_left": 98,
         "back_right": 98,
     },
@@ -173,18 +177,19 @@ def wear_of(values):
 
 
 def quit_times(flight, failure, wear):
-    times = [failure.time if motor in failure.motors else None for motor in range(4)]
+    times = [None if math.isinf(moment) else moment for moment in failure.times]
     for motor, point in enumerate(wear.breaking):
         worn_out = next((time for time, ages in zip(flight.time, flight.wear) if ages[motor] >= point), None)
         if worn_out is not None and (times[motor] is None or worn_out < times[motor]):
             times[motor] = worn_out
-    landing = math.inf if flight.impact_time is None else flight.impact_time
-    return [None if time is None or time > landing else time for time in times]
+    end = flight.time[-1] if flight.impact_time is None else flight.impact_time
+    return [None if time is None or time > end else time for time in times]
 
 
-def first_failure(times):
-    first = min((time for time in times if time is not None), default=0.0)
-    return Failure(tuple(motor for motor in range(4) if times[motor] == first), first)
+def failure_steps(times):
+    moments = sorted({time for time in times if time is not None})
+    lost = [tuple(motor for motor in range(4) if times[motor] is not None and times[motor] <= moment) for moment in moments]
+    return [Failure(motors, moment) for motors, moment in zip(lost, moments)]
 
 
 def describe_damage(drone, strengths, lost):
@@ -237,7 +242,7 @@ def simulate(values):
     )
     points = values["route"] or [start.position]
     broken = tuple(index for index, motor in enumerate(MOTORS) if values[f"{motor}_state"] == "Breaks")
-    failure = Failure(broken, values["failure_time"])
+    failure = Failure(broken, tuple(values[f"{MOTORS[motor]}_time"] for motor in broken))
     wear = wear_of(values)
     wind = Wind(
         values["wind"],
@@ -255,8 +260,8 @@ def simulate(values):
 
     def fly(heard):
         route = Route(points, land)
-        if can_recover(heard):
-            steer = recovery_autopilot(drone, route, heard, values["notice"], land=land, control_delay=delay, face_travel=travel).steer
+        if heard:
+            steer = staged_recovery(drone, route, heard, values["notice"], land=land, control_delay=delay, face_travel=travel)
         elif values["mode"] == "Autopilot":
             steer = pid_autopilot(drone, route, land=land, face_travel=travel).steer
         else:
@@ -265,14 +270,20 @@ def simulate(values):
         flight = fly_quick(drone, start, steer, values["duration"], failure, wear=wear, wind=wind, **realism)
         return flight, quit_times(flight, failure, wear), route.reached
 
-    flight, times, reached = fly(Failure())
-    heard = first_failure(times)
-    if told and can_recover(heard):
+    heard = []
+    flight, times, reached = fly(heard)
+    while told:
+        steps = failure_steps(times)
+        if len(steps) <= len(heard) or not can_recover(steps[len(heard)]):
+            break
+        heard = steps[: len(heard) + 1]
         flight, times, reached = fly(heard)
     lost = tuple(motor for motor in range(4) if times[motor] is not None)
     note = describe_lift(values, flight, lost, drone)
-    if told and lost and not can_recover(heard):
+    if told and lost and not heard:
         note += " The recovery autopilot can't handle this failure, so the ordinary one keeps flying."
+    elif told and len(failure_steps(times)) > len(heard):
+        note += " The recovery autopilot can't handle the later failure."
 
     every = max(1, math.ceil((len(flight.time) - 1) / MOST_FRAMES))
     ages = flight.wear[::every]
@@ -291,7 +302,7 @@ def simulate(values):
         "power": powers,
         "failed": list(lost),
         "failedAt": times,
-        "failureTime": first_failure(times).time,
+        "failureTime": min((time for time in times if time is not None), default=0.0),
         "effort": [
             [lift / remaining_lift(age) for lift, age in zip(lifts, now)]
             for lifts, now in zip(powers, ages)

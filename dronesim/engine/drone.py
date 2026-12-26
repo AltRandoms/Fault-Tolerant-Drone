@@ -1,3 +1,4 @@
+import math
 from dataclasses import dataclass
 
 import torch
@@ -44,7 +45,19 @@ class Start:
 @dataclass(frozen=True)
 class Failure:
     motors: tuple = ()
-    time: float = 0.0
+    time: float | tuple = 0.0
+
+    def __post_init__(self):
+        if len(set(self.motors)) != len(self.motors) or not set(self.motors) <= {0, 1, 2, 3}:
+            raise ValueError("A failure lists each motor once, numbered 0 to 3")
+        if isinstance(self.time, tuple) and len(self.time) != len(self.motors):
+            raise ValueError("A failure needs one time, or one for each motor")
+
+    @property
+    def times(self):
+        moments = self.time if isinstance(self.time, tuple) else (self.time,) * len(self.motors)
+        planned = dict(zip(self.motors, moments))
+        return tuple(planned.get(motor, math.inf) for motor in range(4))
 
 
 @dataclass(frozen=True)
@@ -214,11 +227,8 @@ def fly(
     body = [[*start.position, *start.velocity, *start.attitude, *start.turning] for start in starts]
     state = torch.zeros(count, 17, dtype=torch.float64, device=device)
     state[:, :13] = torch.tensor(body, dtype=torch.float64, device=device)
-    failed = torch.zeros(count, 4, dtype=torch.bool, device=device)
-    for index, failure in enumerate(failures):
-        failed[index, list(failure.motors)] = True
     failure_times = torch.tensor(
-        [[failure.time] for failure in failures], dtype=torch.float64, device=device
+        [failure.times for failure in failures], dtype=torch.float64, device=device
     )
 
     def wear_column(name):
@@ -229,7 +239,7 @@ def fly(
     slow = fast.clamp(max=REAL_TIME * dt)
 
     def working_motors(time):
-        quit = (failed & (time >= failure_times - 1e-9)) | (wear >= breaking)
+        quit = (time >= failure_times - 1e-9) | (wear >= breaking)
         return (~quit).to(torch.float64)
 
     def air_during_step(time, state):

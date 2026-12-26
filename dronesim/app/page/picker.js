@@ -74,7 +74,8 @@ export function createPicker(make, toggle) {
         const broken = next.broken.includes(motor);
         button.setAttribute("aria-pressed", broken);
         button.setAttribute("aria-label", `${MOTOR_NAMES[motor]} motor breaks`);
-        const text = broken ? `Breaks at ${next.time} s` : next.wear[motor] ? `${Math.round(next.wear[motor] * 100)}% worn` : "Works";
+        const text = next.states[motor];
+        state.classList.toggle("due", text.startsWith("Breaks"));
         if (state.textContent !== text) state.textContent = text;
       });
       if (element.isConnected) draw();

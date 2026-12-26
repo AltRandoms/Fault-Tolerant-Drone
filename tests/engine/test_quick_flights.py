@@ -56,7 +56,8 @@ def test_quick_3d_flights_match_the_batched_physics(seed):
         attitude=tuple(part / length for part in turn),
         turning=(around(8), around(8), around(15)),
     )
-    failure = full_drone.Failure([(), (1,), (0, 2), (2, 3)][seed % 4], chance.uniform(0, 1))
+    motors = [(), (1,), (0, 2), (2, 3)][seed % 4]
+    failure = full_drone.Failure(motors, tuple(chance.uniform(0, 1) for _ in motors))
     control = random_power(chance) if seed % 2 else pid_autopilot(drone, (1, 2, 8))
     again = control if seed % 2 else pid_autopilot(drone, (1, 2, 8))
     quick = quick_full_drone.fly_quick(drone, start, control.steer, 2, failure)
@@ -150,3 +151,9 @@ def test_repeated_flights_are_remembered_and_never_overlap(monkeypatch):
     assert most == 1 and len(runs) == 3
     desk.run({"lab": "slow", "settings": {"value": 9}})
     assert len(desk.finished) == 3
+
+
+@pytest.mark.parametrize("motors, time", [((4,), 0), ((0, 0), 1), ((0, 1), (1.0,))])
+def test_impossible_failures_are_refused(motors, time):
+    with pytest.raises(ValueError):
+        full_drone.Failure(motors, time)

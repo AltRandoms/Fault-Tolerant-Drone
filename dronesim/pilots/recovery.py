@@ -1,5 +1,5 @@
 import math
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from dataclasses import replace
 from functools import lru_cache
 
@@ -204,7 +204,7 @@ class Forecast:
 
 def recovery_autopilot(drone, target, failure, notice_delay=0.0, dt=0.005, land=False, control_delay=0.0, face_travel=False):
     route = as_route(target, land)
-    ordinary = pid_autopilot(drone, route, dt, land and not failure.motors, face_travel)
+    ordinary = pid_autopilot(drone, route, dt, land, face_travel)
     if not failure.motors:
         return ordinary
     working, pair, way, spins, plan = plan_spin_up(drone, failure.motors, dt)
@@ -275,3 +275,14 @@ def recovery_autopilot(drone, target, failure, notice_delay=0.0, dt=0.005, land=
         return command
 
     return for_batch(steer, remembers=True)
+
+
+def staged_recovery(drone, target, failures, notice_delay=0.0, **options):
+    route = as_route(target, options.get("land", False))
+    pilots = [recovery_autopilot(drone, route, failure, notice_delay, **options).steer for failure in failures]
+    starts = [0.0, *(failure.time + notice_delay - 1e-9 for failure in failures[1:])]
+
+    def steer(time, state):
+        return pilots[bisect_right(starts, time) - 1](time, state)
+
+    return steer

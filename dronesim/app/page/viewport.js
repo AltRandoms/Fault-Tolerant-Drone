@@ -163,8 +163,9 @@ export function createViewport(canvas, labels, actions) {
 
   function gizmoSpot() {
     const { selected, editable, areas, drone } = scene;
+    if (!editable) return null;
     if (selected.kind === "area" && areas[selected.index]) return areas[selected.index].slice(0, 3);
-    if (selected.kind === "drone" && editable) return posed(drone);
+    if (selected.kind === "drone") return posed(drone);
     return null;
   }
 
@@ -189,7 +190,7 @@ export function createViewport(canvas, labels, actions) {
       if (gaps[best] < 9) return { kind: "axis", axis: best, of: scene.selected };
     }
     const { areas, drone, selected } = scene;
-    if (selected.kind === "area" && areas[selected.index]) {
+    if (scene.editable && selected.kind === "area" && areas[selected.index]) {
       const [side, forward, height, radius] = areas[selected.index];
       for (let step = 0; step < 48; step++) {
         const [a, b] = [step, step + 1].map((index) => onScreen([side + radius * Math.cos((index / 48) * Math.PI * 2), forward + radius * Math.sin((index / 48) * Math.PI * 2), height]));
@@ -253,7 +254,7 @@ export function createViewport(canvas, labels, actions) {
     else if (hit.kind === "motor") { actions.select({ kind: "motor", index: hit.index }); grab = { mode: "orbit", x, y }; }
     else {
       if (hit.kind !== "axis") actions.select(hit.kind === "area" ? { kind: "area", index: hit.index } : { kind: "drone" });
-      grab = { ...beginMove(hit, x, y), x, y };
+      grab = scene.editable ? { ...beginMove(hit, x, y), x, y } : { mode: "orbit", x, y };
     }
   };
 
@@ -266,7 +267,7 @@ export function createViewport(canvas, labels, actions) {
       const changed = JSON.stringify([next?.kind, next?.index, next?.axis]) !== JSON.stringify([hover?.kind, hover?.index, hover?.axis]);
       hover = next;
       if (changed || scene.tool === "area") dirty = true;
-      canvas.style.cursor = scene.tool === "area" ? "crosshair" : !hover ? "default" : hover.kind === "motor" ? "pointer" : hover.kind === "edge" ? "ew-resize" : "move";
+      canvas.style.cursor = scene.tool === "area" ? "crosshair" : !hover ? "default" : hover.kind === "motor" || !scene.editable ? "pointer" : hover.kind === "edge" ? "ew-resize" : "move";
       return;
     }
     dirty = true;
@@ -442,9 +443,21 @@ export function createViewport(canvas, labels, actions) {
       pen.fill();
       write(text, at, "#ffffff", -14);
     });
-    scene.planned.forEach(({ motor, text }) => {
-      write(text, onScreen(add(posed(scene.drone), turn(scene.drone.axes, [...MOTOR_PLACES[motor], 0.09]), scene.look.size)), "#ffbe66", 7);
+    const overMotor = (motor) => onScreen(add(posed(scene.drone), turn(scene.drone.axes, [...MOTOR_PLACES[motor], 0.09]), scene.look.size));
+    scene.planned.forEach(({ motor }) => {
+      const at = overMotor(motor);
+      if (!at) return;
+      pen.strokeStyle = "#ff6b57";
+      pen.lineWidth = 2;
+      pen.beginPath();
+      pen.arc(at[0], at[1], Math.max(4, Math.min(16, at[2] * 0.02 * scene.look.size)), 0, Math.PI * 2);
+      pen.stroke();
     });
+    if (scene.planned.length) {
+      const tops = scene.planned.map(({ motor }) => overMotor(motor)).filter(Boolean);
+      const text = scene.planned.length === 1 ? scene.planned[0].text : `${scene.planned.length} motors break`;
+      if (tops.length) write(text, [tops.reduce((sum, at) => sum + at[0], 0) / tops.length, Math.min(...tops.map((at) => at[1]))], "#ff9c87", -30);
+    }
     const motor = scene.selected.kind === "motor" ? scene.selected.index : hover?.kind === "motor" ? hover.index : null;
     if (motor !== null) {
       const { drone } = scene;
@@ -499,6 +512,7 @@ export function createViewport(canvas, labels, actions) {
       covered.since = performance.now() - (glide ? 0 : GLIDE);
       dirty = true;
     },
+    get motorUnderPointer() { return hover?.kind === "motor" ? hover.index : null; },
     get busy() { return Boolean(grab); },
     update(next, follow) {
       if (scene && follow) camera.middle = add(camera.middle, minus(next.drone.spot, scene.drone.spot));

@@ -1,5 +1,5 @@
 import { MOTOR_NAMES } from "/drone.js";
-import { ICONS } from "/icons.js";
+import { ICONS, PICTURES } from "/icons.js";
 import { createPicker } from "/picker.js";
 
 export const MOTOR_KEYS = ["front_right", "front_left", "back_left", "back_right"];
@@ -21,9 +21,9 @@ export const groupOf = (kind) => ({ motor: "motors", area: "route" })[kind] || k
 
 const SHEETS = {
   drone: [["Start", ["start", "lean_side", "lean_forward", "spin"]], ["Body", ["mass", "size", "front", "air"]]],
-  motors: [["Motors that break", ["picker", "failure_time"]], ["Motors and propellers", ["lift", "airflow", "delay"]]],
+  motors: [["Motors that break", ["picker"]], ["Break times", ON_SCREEN.map((motor) => `${MOTOR_KEYS[motor]}_time`)], ["Motors and propellers", ["lift", "airflow", "delay"]]],
   pilot: [
-    ["Flying", ["mode", "goal", "facing", "told", "notice", "duration"]],
+    ["Flying", ["tiles", ...ON_SCREEN.map((motor) => MOTOR_KEYS[motor]), "notice", "duration"]],
     ["Sensors and delay", ["control_delay", "sensor_error"]],
   ],
   wind: [["Wind", ["wind", "wind_way", "gustiness", "wind_seed"]], ["Sudden gust", ["sudden", "sudden_time"]]],
@@ -35,8 +35,15 @@ const SHEETS = {
 const SHORT = {
   facing: "Faces", lean_side: "Lean sideways", lean_forward: "Lean forward", spin: "Spin", size: "Size", front: "Front weight",
   wind: "Speed, 10 m up", wind_way: "Blows toward", sudden: "Extra speed", sudden_time: "Starts at", gustiness: "Natural gusts",
-  wind_seed: "Gust pattern", air: "Air resistance", airflow: "Airflow effects", wear_speed: "Wear speed", lift: "Strength, each", told: "After a break", notice: "Time to notice", goal: "Goal",
-  duration: "Flight length", failure_time: "Break time", ...Object.fromEntries(MOTOR_KEYS.map((key, motor) => [`${key}_wear`, MOTOR_NAMES[motor]])),
+  wind_seed: "Gust pattern", air: "Air resistance", airflow: "Airflow effects", wear_speed: "Wear speed", lift: "Strength, each", told: "If a motor breaks", notice: "Time to notice", goal: "Goal",
+  duration: "Flight length", mode: "Control",
+  ...Object.fromEntries(MOTOR_KEYS.flatMap((key, motor) => [[`${key}_wear`, MOTOR_NAMES[motor]], [`${key}_time`, MOTOR_NAMES[motor]], [key, `${MOTOR_NAMES[motor]} power`]])),
+};
+const TILES = {
+  mode: { Autopilot: ["Autopilot", "Flies itself"], "Fixed power": ["Manual", "You set each motor's power, and nothing corrects it"] },
+  goal: { "Stay in the air": ["Stay up", "Fly the route, then hold the last place"], Land: ["Land", "Fly the route, then land"] },
+  facing: { "Where it flies": ["Route", "The front turns toward the next area"], "Straight ahead": ["Forward", "The front always points forward"] },
+  told: { "Not told": ["Unaware", "The autopilot doesn't know a motor broke"], "Told which motor": ["Told", "The recovery autopilot takes over"] },
 };
 const HELP = {
   size: "Motor to opposite motor", facing: "Which way the front points", lean_side: "Right is positive", lean_forward: "Forward is positive", spin: "Counterclockwise is positive", wind_way: "0° is forward, 90° is right",
@@ -60,10 +67,15 @@ export function createPanels({ items, title, search, fields, groups, details }, 
   let shown = "";
   let nextId = 0;
   const closed = new Set();
-  const folded = new Set();
+  const folded = new Set(["motors"]);
   let shownChoice = "";
   const picker = createPicker(make, (motor) => app.toggleMotor(motor));
   const values = () => app.values;
+  const live = (node) => { node.dataset.live = ""; return node; };
+  const lock = make("button", { className: "lock", type: "button", innerHTML: ICONS.lock, onclick: () => app.stop() }, "Stop to edit");
+  lock.dataset.tip = "Settings are locked during a flight";
+  lock.dataset.keys = "Esc";
+  search.after(lock);
 
   function number({ low, high, step, unit = "", wraps, axis, name, get, set }) {
     const input = make("input", { type: "number", min: low, max: high, step: "any", id: `field-${nextId++}` });
@@ -145,12 +157,33 @@ export function createPanels({ items, title, search, fields, groups, details }, 
       const { box, input } = number({ ...item, get: () => values()[key], set: (value, dragging) => app.set({ [key]: value }, dragging) });
       return row(label, box, { ...options, target: input });
     }
-    const buttons = item.options.map((option) => make("button", { textContent: option, onclick: () => app.set({ [key]: option }) }));
+    const motor = MOTOR_KEYS.findIndex((name) => key === `${name}_state`);
+    const choose = (option) => (motor < 0 ? app.set({ [key]: option }) : app.setMotors([motor], option === "Breaks"));
+    options.back.run = () => choose(item.default);
+    const buttons = item.options.map((option) => make("button", { textContent: option, onclick: () => choose(option) }));
     refreshers.push(() => buttons.forEach((button, index) => button.setAttribute("aria-pressed", item.options[index] === values()[key])));
     const group = make("div", { className: "switch" }, ...buttons);
     group.setAttribute("role", "group");
     group.setAttribute("aria-label", item.label);
-    return row(label, group, options);
+    const node = row(label, group, options);
+    if (motor >= 0) node.dataset.live = "";
+    return node;
+  }
+
+  function tiles(key) {
+    const item = settings[key];
+    const buttons = item.options.map((option) => {
+      const [name, help] = TILES[key][option];
+      const button = make("button", { className: "tile", type: "button", innerHTML: PICTURES[option], onclick: () => app.set({ [key]: option }) }, make("span", { textContent: name }));
+      button.dataset.tip = help;
+      refreshers.push(() => button.setAttribute("aria-pressed", values()[key] === option));
+      return button;
+    });
+    const group = make("div", { className: "tiles" }, make("span", { className: "label", textContent: SHORT[key] }), ...buttons);
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", item.label);
+    refreshers.push(() => { group.hidden = !inUse(item); });
+    return group;
   }
 
   function vector(label, limits, get, set, back) {
@@ -163,17 +196,18 @@ export function createPanels({ items, title, search, fields, groups, details }, 
   }
 
   const special = {
+    tiles: () => make("div", { className: "tile-grid" }, ...Object.keys(TILES).map(tiles)),
     start: () => vector("Location", START.map((key) => settings[key]), () => START.map((key) => values()[key]),
       (spot, dragging) => app.set(Object.fromEntries(START.map((key, axis) => [key, spot[axis]])), dragging),
       { text: "0, 0, 10", needed: () => START.some((key) => values()[key] !== settings[key].default), run: () => app.set(Object.fromEntries(START.map((key) => [key, settings[key].default]))) }),
     picker: () => {
-      const all = (state) => () => app.set(Object.fromEntries(MOTOR_KEYS.map((key) => [`${key}_state`, state])));
+      const all = (state) => () => app.setMotors([0, 1, 2, 3], state === "Breaks");
       const [repair, destroy] = [make("button", { textContent: "Repair all", onclick: all("Works") }), make("button", { textContent: "Break all", onclick: all("Breaks") })];
       refreshers.push(() => {
         const broken = MOTOR_KEYS.filter((key) => values()[`${key}_state`] === "Breaks").length;
-        [repair.disabled, destroy.disabled] = [broken === 0, broken === 4];
+        [repair.disabled, destroy.disabled] = [!app.locked() && broken === 0, !app.locked() && broken === 4];
       });
-      return make("div", {}, picker.element, make("div", { className: "actions" }, repair, destroy));
+      return make("div", {}, picker.element, live(make("div", { className: "actions" }, repair, destroy)));
     },
     accent: () => {
       const swatches = Object.entries(app.accents).map(([name, color]) => {
@@ -184,18 +218,18 @@ export function createPanels({ items, title, search, fields, groups, details }, 
         refreshers.push(() => button.setAttribute("aria-pressed", app.look.accent === name));
         return button;
       });
-      return row("Accent color", make("div", { className: "swatches" }, ...swatches));
+      return live(row("Accent color", make("div", { className: "swatches" }, ...swatches)));
     },
     size_drawn: () => {
       const { box, input } = number({ low: 1, high: 8, step: 0.5, unit: "× real size", get: () => app.look.size, set: (size) => app.setLook({ size }) });
-      return row("Drawn size", box, { target: input, help: "Only changes the picture, not the physics", back: { text: "3", needed: () => app.look.size !== 3, run: () => app.setLook({ size: 3 }) } });
+      return live(row("Drawn size", box, { target: input, help: "Only changes the picture, not the physics", back: { text: "3", needed: () => app.look.size !== 3, run: () => app.setLook({ size: 3 }) } }));
     },
     areas: () => {
       const route = values().route;
-      const text = values().mode === "Fixed power" ? "Fixed power ignores the route. Switch the pilot to Autopilot to fly it."
+      const text = values().mode === "Fixed power" ? "Manual control ignores the route. Switch the pilot to Autopilot to fly it."
         : route.length ? "The drone flies through the areas in order, then stays at the last one." : "No areas yet, so the drone holds its starting place.";
       return make("div", {}, make("p", { className: "message", textContent: text }),
-        make("div", { className: "actions" }, make("button", { textContent: "Add areas", onclick: () => app.setTool("area"), disabled: route.length >= settings.route.most }),
+        make("div", { className: "actions" }, make("button", { textContent: "Add area", onclick: () => app.setTool("area"), disabled: route.length >= settings.route.most }),
           make("button", { textContent: "Clear route", onclick: () => app.set({ route: [] }), disabled: !route.length })));
     },
   };
@@ -203,7 +237,7 @@ export function createPanels({ items, title, search, fields, groups, details }, 
   function motorSheet(motor) {
     const key = MOTOR_KEYS[motor];
     return [
-      ["Motor", [() => setting(`${key}_state`, "Status"), () => setting("failure_time"), () => setting(`${key}_wear`, "Wear at the start"), () => setting(key, "Fixed power")]],
+      ["Motor", [() => setting(`${key}_state`, "Status"), () => setting(`${key}_time`, "Breaks at"), () => setting(`${key}_wear`, "Wear at the start"), () => setting(key, "Manual power")]],
     ];
   }
 
@@ -235,6 +269,7 @@ export function createPanels({ items, title, search, fields, groups, details }, 
   function outline() {
     const { kind, index } = app.selected;
     const now = values();
+    if (kind === "motor" && shownChoice !== `${kind} ${index}`) folded.delete("motors");
     const focused = items.contains(document.activeElement);
     const entry = (group, text, target, note, children) => {
       const { icon, tone } = GROUPS[group];
@@ -253,27 +288,40 @@ export function createPanels({ items, title, search, fields, groups, details }, 
       return [row, ...(folded.has(group) ? [] : children || [])];
     };
     const state = (motor) => {
-      if (now[`${MOTOR_KEYS[motor]}_state`] === "Breaks") return `Breaks at ${now.failure_time} s`;
+      if (now[`${MOTOR_KEYS[motor]}_state`] === "Breaks") return `Breaks at ${now[`${MOTOR_KEYS[motor]}_time`]} s`;
       return now[`${MOTOR_KEYS[motor]}_wear`] ? `${now[`${MOTOR_KEYS[motor]}_wear`]}% worn` : "";
     };
     const broken = MOTOR_KEYS.filter((key) => now[`${key}_state`] === "Breaks").length;
     items.replaceChildren(
       ...entry("drone", "Drone", { kind: "drone" }, `${now.mass} kg`),
       ...entry("motors", "Motors", { kind: "motors" }, broken ? `${broken} of 4 break` : "All work", ON_SCREEN.flatMap((motor) => entry("motors", MOTOR_NAMES[motor], { kind: "motor", index: motor }, state(motor)))),
-      ...entry("pilot", "Pilot", { kind: "pilot" }, now.mode === "Fixed power" ? now.mode : now.told === "Told which motor" ? "Recovery autopilot" : "Autopilot"),
+      ...entry("pilot", "Pilot", { kind: "pilot" }, now.mode === "Fixed power" ? "Manual" : now.told === "Told which motor" ? "Recovery autopilot" : "Autopilot"),
       ...entry("route", "Route", { kind: "route" }, now.route.length ? `${now.route.length} area${now.route.length > 1 ? "s" : ""}` : "Hold place", now.route.flatMap((area, at) => entry("route", `Area ${at + 1}`, { kind: "area", index: at }, `${area[2]} m high`))),
       ...entry("wind", "Wind", { kind: "wind" }, now.wind || now.sudden ? `${now.wind} m/s${now.sudden ? " and a gust" : ""}` : "Off"),
       ...entry("wear", "Wear", { kind: "wear" }, now.wear_speed ? `${now.wear_speed} h/s` : "Off"),
       ...entry("look", "Look", { kind: "look" }, app.look.accent),
     );
     const chosen = `${kind} ${index}`;
-    if (shownChoice !== chosen) items.querySelector('.item[aria-pressed="true"]')?.scrollIntoView({ block: "nearest" });
+    if (shownChoice !== chosen) showInList(items.querySelector('.item[aria-pressed="true"]'));
     shownChoice = chosen;
     if (focused) items.querySelector('.item[aria-pressed="true"]')?.focus({ preventScroll: true });
+    marks();
+  }
+
+  function showInList(button) {
+    if (!button) return;
+    const [list, box] = [items.getBoundingClientRect(), button.getBoundingClientRect()];
+    if (box.top < list.top) items.scrollTop += box.top - list.top - 4;
+    if (box.bottom > list.bottom) items.scrollTop += box.bottom - list.bottom + 4;
+  }
+
+  function marks() {
+    const now = values();
+    const broken = MOTOR_KEYS.some((key) => now[`${key}_state`] === "Breaks");
     const active = { wind: now.wind || now.sudden, wear: now.wear_speed, motors: broken, route: now.route.length };
     [...groups.children].forEach((button) => {
       const { group } = button.dataset;
-      button.setAttribute("aria-pressed", app.sideOpen() && groupOf(kind) === group);
+      button.setAttribute("aria-pressed", app.sideOpen() && groupOf(app.selected.kind) === group);
       button.classList.toggle("active", Boolean(active[group]));
     });
   }
@@ -301,6 +349,11 @@ export function createPanels({ items, title, search, fields, groups, details }, 
       fields.scrollTop = 0;
     }
     refreshers.forEach((update) => update());
+    const locked = app.locked();
+    lock.hidden = !locked || kind === "look";
+    search.hidden = !lock.hidden;
+    fields.querySelectorAll("details").forEach((section) => { section.hidden = [...section.children].slice(1).every((node) => node.hidden); });
+    fields.querySelectorAll(".row, .actions, .tiles").forEach((node) => { node.inert = locked && !("live" in node.dataset); });
   }
 
   groups.replaceChildren(...Object.entries(GROUPS).map(([group, { name, icon, tone }]) => {
@@ -318,6 +371,7 @@ export function createPanels({ items, title, search, fields, groups, details }, 
   return {
     setup(list) { settings = Object.fromEntries(list.map((item) => [item.key, item])); },
     refresh,
+    marks,
     picture: (state) => picker.update(state),
     clearSearch() { search.value = ""; },
   };

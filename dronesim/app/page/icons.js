@@ -23,5 +23,25 @@ export const ICONS = {
   down: line('<path d="m5 7.5 5 5 5-5"/>'),
   minimize: line('<path d="M5 10h10"/>'),
   choose: line('<path d="M3 5.5h8M15.5 5.5H17M3 14.5h1.5M9 14.5h8"/><circle cx="13" cy="5.5" r="2"/><circle cx="6.7" cy="14.5" r="2"/>'),
+  keys: line('<rect x="2" y="5" width="16" height="10" rx="1.7"/><path d="M5 8.3h.01M8.3 8.3h.01M11.7 8.3h.01M15 8.3h.01M6.5 11.7h7"/>'),
+  lock: line('<rect x="4.5" y="9" width="11" height="8" rx="1.7"/><path d="M7 9V6.5a3 3 0 0 1 6 0V9"/>'),
   data: line('<path d="M2.5 10.5H6l2.2-6 3.6 11 2.2-5h3.5"/>'),
+};
+
+const picture = (d) => `<svg viewBox="0 0 60 38" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const above = (x, y, turn, lost) => `<g transform="translate(${x} ${y}) rotate(${turn})"><path d="M-6-6 6 6M6-6-6 6"/>${[[-7, -7], [7, -7], [-7, 7], [7, 7]].map(([a, b], at) => `<circle cx="${a}" cy="${b}" r="3.6" ${at === 1 && lost ? lost : ""}/>`).join("")}<path d="M0-8 3.2-1.5V4.5H-3.2V-1.5z" fill="currentColor"/></g>`;
+const beside = (y) => `<g transform="translate(30 ${y})"><path d="M-10 0H10M-10-4v4M10-4v4M-15-4h10M5-4h10"/><rect x="-4" y="-2.5" width="8" height="5" rx="2" fill="currentColor"/></g>`;
+const faint = (d) => `<path class="faint" d="${d}"/>`;
+const ahead = (x, y, turn) => `<path class="nose" transform="translate(${x} ${y}) rotate(${turn})" d="M0-13v-9M-3.5-18.5 0-22l3.5 3.5"/>`;
+const mark = (sign, x) => `<text x="${x}" y="24" fill="currentColor" stroke="none" font-size="17" font-weight="600" text-anchor="middle">${sign}</text>`;
+
+export const PICTURES = {
+  Autopilot: picture(`<path class="faint" d="M30 1v5M30 32v5M10 19h5M45 19h5"/><circle class="faint" cx="30" cy="19" r="15"/>${above(30, 19, 0)}`),
+  "Fixed power": picture('<path class="faint" d="M15 6v26M25 6v26M35 6v26M45 6v26"/><path stroke-width="3" d="M12.5 13h5M22.5 20h5M32.5 16h5M42.5 24h5"/>'),
+  "Stay in the air": picture(`${beside(12)}${faint("M30 18v13")}<path d="M12 35h36M27 21l3-3 3 3"/>`),
+  Land: picture(`${beside(9)}${faint("M30 15v13")}<path d="M12 35h36M25.5 25l4.5 5 4.5-5"/>`),
+  "Where it flies": picture(`${faint("M3 35C5 20 11 15 21 16")}${above(33, 18, 85)}${ahead(33, 18, 85)}`),
+  "Straight ahead": picture(`${faint("M3 35C5 22 13 20 26 24")}${above(38, 25, 0)}${ahead(38, 25, 0)}`),
+  "Not told": picture(`${above(21, 19, 0, 'class="gone"')}${mark("?", 45)}`),
+  "Told which motor": picture(`${above(21, 19, 0, 'class="known"')}${mark("!", 45)}`),
 };

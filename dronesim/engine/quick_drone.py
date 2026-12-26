@@ -124,14 +124,16 @@ def fly_quick(
     check_flight([drone], [start.position[2]], dt)
     motion = make_motion(drone)
     instant = drone.motor_delay == 0
-    failed_from = failure.time - 1e-9
+    failed_from = [moment - 1e-9 for moment in failure.times]
     worn, breaking = list(wear.start), wear.breaking
     fast = wear.hours_per_second * dt
     slow = min(fast, REAL_TIME * dt)
 
     def working_motors(time):
-        lost = failure.motors if time >= failed_from else ()
-        return [0 if motor in lost or worn[motor] >= breaking[motor] else 1 for motor in range(4)]
+        return [
+            0 if time >= moment or age >= limit else 1
+            for moment, age, limit in zip(failed_from, worn, breaking)
+        ]
 
     def motor_targets(index, state):
         commands = list(steer(index * dt, sense(sensors, index, state)))
