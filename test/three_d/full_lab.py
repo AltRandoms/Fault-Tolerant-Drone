@@ -1,7 +1,11 @@
 import math
 
+import torch
+
+from dronesim.damage import MOST_HOVER_POWER, HoverPower
 from dronesim.lab import Choice, Lab, Slider
-from dronesim.landing import describe_landing
+from dronesim.landing import describe_landing, landing_problems, touchdown
+from dronesim.sensors import Sensors
 from dronesim.typical_drone import (
     AIR_SLIDER,
     AIRFLOW_SLIDER,
@@ -65,6 +69,7 @@ SETTINGS = (
     Slider("lean_forward", "Lean forward", -90, 90, 5, 0, "°", "Start"),
     Slider("spin", "Spin (counterclockwise is positive)", -5, 5, 0.1, 0, "turns/s", "Start"),
     Choice("mode", "Control", ("Autopilot", "Fixed power"), "Autopilot", "Flying"),
+    Choice("goal", "Autopilot's goal", ("Stay in the air", "Land"), "Stay in the air", "Flying", PILOT),
     Slider("target_height", "Target height", 1, 30, 0.5, 10, "m", "Flying", PILOT),
     Slider("target_side", "Target sideways", -15, 15, 0.5, 4, "m", "Flying", PILOT),
     Slider("target_forward", "Target forward", -15, 15, 0.5, 4, "m", "Flying", PILOT),
@@ -76,6 +81,8 @@ SETTINGS = (
     Slider("failure_time", "Failure time", 0, 6, 0.1, 2, "s", "Failure"),
     Choice("told", "Autopilot after a failure", ("Not told", "Told which motor"), "Not told", "Failure", PILOT),
     Slider("notice", "Time to notice the failure", 0, 1, 0.01, 0, "s", "Failure", TOLD),
+    Slider("control_delay", "Control delay", 0, 50, 5, 10, "ms", "Sensors and delay", PILOT),
+    Slider("sensor_error", "Sensor error", 0, 5, 0.5, 1, "× typical", "Sensors and delay", PILOT),
     Slider("wind", "Wind speed, 10 m up", 0, 20, 0.5, 0, "m/s", "Wind"),
     Slider("sudden", "Sudden 2-second gust", 0, 20, 0.5, 0, "m/s extra", "Wind"),
     Slider("sudden_time", "Sudden gust starts", 0, 6, 0.1, 2, "s", "Wind", only_above_zero=("sudden",)),
@@ -120,6 +127,13 @@ PRESETS = {
     "Lose two opposite": {**STAY, "failure": "Two opposite"},
     "Recover from one": {**STAY, "failure": "Front left", "told": "Told which motor"},
     "Recover from two": {**STAY, "failure": "Two opposite", "told": "Told which motor", "lift": 500},
+    "Land": {**STAY, "goal": "Land"},
+    "Land on two motors": {
+        **STAY,
+        "goal": "Land",
+        "failure": "Two opposite",
+        "told": "Told which motor",
+    },
     "Calm day": {**STAY, "wind": 1.5},
     "Windy day": {**STAY, "wind": 8},
     "Sudden gust": {**STAY, "wind": 3, "sudden": 12},
@@ -170,11 +184,23 @@ def first_failure(times):
     return Failure(tuple(motor for motor in range(4) if times[motor] == first), first)
 
 
-def describe_lift(values, flight, lost):
+def describe_damage(drone, strengths, lost):
+    if not lost:
+        return ""
+    left = [0.0 if motor in lost else part for motor, part in enumerate(strengths)]
+    needed = HoverPower([drone]).needed(torch.tensor([left], dtype=torch.float64)).item()
+    if math.isinf(needed):
+        return " After the failure, the motors that are left can't keep it balanced."
+    if needed > 1:
+        return " After the failure, the motors that are left can't hold it up."
+    note = f" After the failure, it needs at least {100 * needed:.0f}% power to hover."
+    return note + (" That's too damaged, so it should land." if needed > MOST_HOVER_POWER else "")
+
+
+def describe_lift(values, flight, lost, drone):
     strengths = [remaining_lift(age) for age in flight.wear[-1]]
-    left_lift = values["lift"] * sum(part for motor, part in enumerate(strengths) if motor not in lost)
     average = values["lift"] * sum(strengths) / 4
-    note = describe_power(values["mass"], average, lost=len(lost), left_lift=left_lift)
+    note = describe_power(values["mass"], average) + describe_damage(drone, strengths, lost)
     if max(flight.wear[-1]) == 0:
         return note
     names = ("front right", "front left", "back left", "back right")
@@ -215,18 +241,22 @@ def simulate(values):
         values["sudden"],
         values["sudden_time"],
     )
+    land = values["goal"] == "Land"
+    delay = values["control_delay"] / 1000
+    realism = {"sensors": Sensors(values["sensor_error"], 1), "control_delay": delay}
     told = values["mode"] == "Autopilot" and values["told"] == "Told which motor"
 
     def fly(heard):
         if can_recover(heard):
-            steer = recovery_autopilot(drone, target, heard, values["notice"]).steer
+            steer = recovery_autopilot(drone, target, heard, values["notice"], land=land, control_delay=delay).steer
         elif values["mode"] == "Autopilot":
-            steer = pid_autopilot(drone, target).steer
+            steer = pid_autopilot(drone, target, land=land).steer
         else:
             names = ("front_right", "front_left", "back_left", "back_right")
             power = [values[name] / 100 for name in names]
             steer = lambda time, state: power
-        flight = fly_quick(drone, start, steer, 8, failure, wear=wear, wind=wind)
+        duration = 20 if land and values["mode"] == "Autopilot" else 8
+        flight = fly_quick(drone, start, steer, duration, failure, wear=wear, wind=wind, **realism)
         return flight, quit_times(flight, failure, wear)
 
     flight, times = fly(Failure())
@@ -234,7 +264,7 @@ def simulate(values):
     if told and can_recover(heard):
         flight, times = fly(heard)
     lost = tuple(motor for motor in range(4) if times[motor] is not None)
-    note = describe_lift(values, flight, lost)
+    note = describe_lift(values, flight, lost, drone)
     if told and lost and not can_recover(heard):
         note += " The recovery autopilot can't handle this failure, so the ordinary one keeps flying."
 
@@ -263,15 +293,16 @@ def simulate(values):
         "impactTime": flight.impact_time,
         "impactSpeed": None,
         "power_note": note,
+        "problems": [],
         "outcome": "Still flying",
     }
     if values["mode"] == "Autopilot":
         result["target"] = [target[0], target[2], target[1]]
     if flight.impact:
-        velocity = flight.impact[3:6]
-        impact_lean = lean_of(axes_of(*flight.impact[6:10]))
-        result["impactSpeed"] = math.hypot(*velocity)
-        result["outcome"] = describe_landing(-velocity[2], math.hypot(*velocity[:2]), impact_lean)
+        measured = touchdown(torch.tensor([flight.impact], dtype=torch.float64))[0].tolist()
+        result["impactSpeed"] = math.hypot(*flight.impact[3:6])
+        result["outcome"] = describe_landing(*measured)
+        result["problems"] = landing_problems(*measured)
     return result
 
 

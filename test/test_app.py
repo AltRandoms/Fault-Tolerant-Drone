@@ -151,7 +151,7 @@ def test_wear_does_nothing_until_it_is_turned_on():
 def test_the_power_note_ignores_motors_that_quit():
     note = run_example("Wear out")["power_note"]
     assert "front left 8" in note
-    assert "remaining 3 motors need at least 61%" in note
+    assert "After the failure, it needs at least 70% power" in note
 
 
 @pytest.mark.parametrize("scripted, time", [("Front left", 3), ("Back left", 6)])
@@ -165,12 +165,13 @@ def test_a_failure_after_landing_does_not_count():
     result = run_example("Wear out", failure="Back left", failure_time=6)
     assert result["impactTime"] < 6
     assert result["failed"] == [1]
-    assert "remaining 3 motors" in result["power_note"]
+    assert "After the failure, it needs at least" in result["power_note"]
 
 
 def test_a_worn_motor_is_shown_working_harder():
-    effort = run_example("One weak motor")["effort"][-1]
-    assert effort[1] == pytest.approx(effort[0] / remaining_lift(0.95), rel=0.02)
+    last_second = run_example("One weak motor")["effort"][-200:]
+    right, left = (sum(effort[motor] for effort in last_second) for motor in (0, 1))
+    assert left == pytest.approx(right / remaining_lift(0.95), rel=0.02)
 
 
 def test_a_worn_motor_never_starts_already_broken():
@@ -227,3 +228,21 @@ def test_wind_settings_that_do_nothing_are_hidden_by_rules_that_exist():
     still = run("three_d")
     changed = run("three_d", sudden_time=4, wind_way=200, gustiness=3, wind_seed=9)
     assert changed["side"] == still["side"] and changed["height"] == still["height"]
+
+
+@pytest.mark.parametrize("name", ["Land", "Land on two motors"])
+def test_the_landing_examples_land_gently(name):
+    result = run_example(name)
+    assert result["outcome"] == "Controlled landing"
+    assert result["problems"] == []
+    assert result["impactTime"] < 20
+
+
+def test_crashes_say_what_went_wrong():
+    assert "too fast downward" in run_example("Lose one side")["problems"]
+
+
+def test_the_app_says_when_a_drone_is_too_damaged():
+    stay = {"target_side": 0, "target_forward": 0, "told": "Told which motor"}
+    assert "too damaged" in run("three_d", failure="Two opposite", **stay)["power_note"]
+    assert "too damaged" not in run("three_d", failure="Front left", **stay)["power_note"]

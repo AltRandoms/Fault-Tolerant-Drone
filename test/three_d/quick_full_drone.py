@@ -1,8 +1,9 @@
 import math
 
-from dronesim.checks import check_flight
+from dronesim.checks import check_flight, delay_steps
 from dronesim.propellers import sideways_lift
 from dronesim.quick import QuickFlight, motor_target, step
+from dronesim.sensors import Sensors, sense
 from dronesim.wear import REAL_TIME, Wear, remaining_lift, wear_per_hour
 from dronesim.wind import Wind, wind_at
 from full_drone import AIR_DENSITY, GRAVITY, STEADY_DESCENT, Failure
@@ -105,8 +106,21 @@ def with_unit_attitude(state):
     return [*state[:6], *(part / length for part in state[6:10]), *state[10:]]
 
 
-def fly_quick(drone, start, steer, duration, failure=Failure(), dt=0.005, wear=Wear(), wind=Wind()):
-    wear, wind = wear or Wear(), wind or Wind()
+def fly_quick(
+    drone,
+    start,
+    steer,
+    duration,
+    failure=Failure(),
+    dt=0.005,
+    wear=Wear(),
+    wind=Wind(),
+    sensors=Sensors(),
+    control_delay=0.0,
+):
+    wear, wind, sensors = wear or Wear(), wind or Wind(), sensors or Sensors()
+    waiting = delay_steps(control_delay, dt)
+    queue = []
     check_flight([drone], [start.position[2]], dt)
     motion = make_motion(drone)
     instant = drone.motor_delay == 0
@@ -119,11 +133,10 @@ def fly_quick(drone, start, steer, duration, failure=Failure(), dt=0.005, wear=W
         lost = failure.motors if time >= failed_from else ()
         return [0 if motor in lost or worn[motor] >= breaking[motor] else 1 for motor in range(4)]
 
-    def motor_targets(time, state):
-        return [
-            motor_target(command) * remaining_lift(age) ** 0.5
-            for command, age in zip(steer(time, list(state)), worn)
-        ]
+    def motor_targets(index, state):
+        commands = list(steer(index * dt, sense(sensors, index, state)))
+        queue[:] = [*queue[1:], commands] if queue else [commands] * (waiting + 1)
+        return [motor_target(command) * remaining_lift(age) ** 0.5 for command, age in zip(queue[0], worn)]
 
     def air_during_step(time, state):
         middle = [place + speed * dt / 2 for place, speed in zip(state[:3], state[3:6])]
@@ -131,7 +144,7 @@ def fly_quick(drone, start, steer, duration, failure=Failure(), dt=0.005, wear=W
 
     working = working_motors(0.0)
     state = [*start.position, *start.velocity, *start.attitude, *start.turning, 0.0, 0.0, 0.0, 0.0]
-    target = motor_targets(0.0, state)
+    target = motor_targets(0, state)
     state[13:] = [goal * on for goal, on in zip(target, working)]
     states = [state]
     powers = [[speed**2 for speed in state[13:]]]
@@ -159,7 +172,7 @@ def fly_quick(drone, start, steer, duration, failure=Failure(), dt=0.005, wear=W
             worn = [min(1.0, age + aging * wear_per_hour(speed)) for age, speed in zip(worn, moved[13:])]
         working = working_motors(now)
         state = [*moved[:13], *(speed * on for speed, on in zip(moved[13:], working))]
-        target = motor_targets(now, state)
+        target = motor_targets(index + 1, state)
         if instant:
             speeds = [goal * on for goal, on in zip(target, working)]
             gained = sum(

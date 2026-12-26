@@ -3,8 +3,9 @@ from dataclasses import dataclass
 import torch
 
 from dronesim import rk4
-from dronesim.checks import check_flight
+from dronesim.checks import check_flight, delay_steps
 from dronesim.propellers import sideways_lift
+from dronesim.sensors import Sensors, SensorField
 from dronesim.typical_drone import HOVER_DRAFT
 from dronesim.wear import REAL_TIME, Wear, remaining_lift, wear_per_hour
 from dronesim.wind import Wind, WindField
@@ -197,13 +198,18 @@ def fly(
     device="cpu",
     wears=None,
     winds=None,
+    sensors=None,
+    control_delay=0.0,
 ):
     count = len(drones)
     failures = [Failure()] * count if failures is None else failures
     wears = [Wear()] * count if wears is None else wears
     winds = [Wind()] * count if winds is None else [wind or Wind() for wind in winds]
-    check_flight(drones, [start.position[2] for start in starts], dt, failures, wears, winds)
+    sensors = [Sensors()] * count if sensors is None else [sensor or Sensors() for sensor in sensors]
+    check_flight(drones, [start.position[2] for start in starts], dt, failures, wears, winds, sensors)
     field = WindField(winds, device)
+    readings = SensorField(sensors, device)
+    waiting = delay_steps(control_delay, dt)
     physics = FullPhysics(drones, device)
     body = [[*start.position, *start.velocity, *start.attitude, *start.turning] for start in starts]
     state = torch.zeros(count, 17, dtype=torch.float64, device=device)
@@ -230,7 +236,8 @@ def fly(
         return field.at(time + dt / 2, state[:, :3] + state[:, 3:6] * dt / 2)
 
     working = working_motors(0.0)
-    command = control(0.0, state.clone()).clamp(0, 1) * remaining_lift(wear)
+    queue = [control(0.0, readings.read(0, state)).clamp(0, 1)] * (waiting + 1)
+    command = queue[0] * remaining_lift(wear)
     state[:, 13:] = command.clamp(0, 1).sqrt() * working
     landed = torch.zeros(count, dtype=torch.bool, device=device)
     impact = torch.full((count, 13), float("nan"), dtype=torch.float64, device=device)
@@ -265,7 +272,8 @@ def fly(
         wear = (wear + aging * wear_per_hour(state[:, 13:])).clamp(max=1)
         working = working_motors(now) * ~landed[:, None]
         state = torch.cat([state[:, :13], state[:, 13:] * working], dim=1)
-        command = control(now, state.clone()).clamp(0, 1) * remaining_lift(wear)
+        queue = [*queue[1:], control(now, readings.read(index + 1, state)).clamp(0, 1)]
+        command = queue[0] * remaining_lift(wear)
         state = physics.set_motors(state, command, working)
         states.append(state)
         powers.append(state[:, 13:] ** 2)

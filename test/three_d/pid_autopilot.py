@@ -14,6 +14,8 @@ MAX_LEAN = math.tan(math.radians(35))
 TILT_PULL, TILT_BRAKE, TILT_MEMORY = 100.0, 16.0, 200.0
 TILT_MEMORY_LIMIT = 60.0
 TILT_MEMORY_RANGE = 0.5
+LANDING_SPEED, TOUCHDOWN_SPEED, SLOWING = 2.5, 0.6, 0.4
+WAIT_BELOW, WAIT_SPEED = 3.0, 0.7
 TURN_PULL, TURN_BRAKE = 2.25, 3.0
 
 
@@ -25,7 +27,11 @@ def motor_mix(drone):
     return torch.linalg.inv(effects).tolist()
 
 
-def pid_autopilot(drone, target, dt=0.005):
+def landing_speed(height):
+    return -max(TOUCHDOWN_SPEED, min(LANDING_SPEED, SLOWING * height))
+
+
+def pid_autopilot(drone, target, dt=0.005, land=False):
     mix = motor_mix(drone)
     inertia_x, inertia_y, inertia_z = drone.inertia
     pulls = (SIDE_PULL, SIDE_PULL, HEIGHT_PULL)
@@ -34,6 +40,7 @@ def pid_autopilot(drone, target, dt=0.005):
     tilt_memory = [0.0, 0.0]
     expected = [0.0, 0.0]
     speeds = [0.0] * 4
+    aim = list(target)
     catch_up = 1 - math.exp(-dt / drone.motor_delay) if drone.motor_delay else 1.0
 
     def guess_wind(velocity, axes, motors):
@@ -53,16 +60,21 @@ def pid_autopilot(drone, target, dt=0.005):
             memory[:] = [0.0, 0.0, 0.0]
             expected[:] = state[3:5]
             tilt_memory[:] = [0.0, 0.0]
+            aim[2] = state[2] if land else target[2]
+        sliding = aim[2] < WAIT_BELOW and math.hypot(state[3], state[4]) > WAIT_SPEED
+        climb = landing_speed(aim[2]) if land and not sliding else 0.0
+        aim[2] += climb * dt
         position, velocity, turning = state[0:3], state[3:6], state[10:13]
         axes = axes_of(*state[6:10])
 
         push = []
         for axis in range(3):
-            error = target[axis] - position[axis]
-            if axis == 2 and abs(error) < MEMORY_RANGE and abs(velocity[2]) < MEMORY_SPEED:
+            error = aim[axis] - position[axis]
+            speed = velocity[axis] - (climb if axis == 2 else 0.0)
+            if axis == 2 and abs(error) < MEMORY_RANGE and abs(speed) < MEMORY_SPEED:
                 learned = memory[2] + HEIGHT_MEMORY * error * dt
                 memory[2] = max(-MEMORY_LIMIT, min(MEMORY_LIMIT, learned))
-            push.append(pulls[axis] * error - brakes[axis] * velocity[axis] + memory[axis])
+            push.append(pulls[axis] * error - brakes[axis] * speed + memory[axis])
 
         upward = max(0.3 * GRAVITY, GRAVITY + push[2])
         needed = max(0.3 * GRAVITY, upward - memory[2])

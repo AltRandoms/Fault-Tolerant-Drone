@@ -316,12 +316,16 @@ function frameOf(flight, time) {
   return Math.min(flight.time.length - 1, Math.floor(time / flight.time[1] + 1e-6));
 }
 
+function why() {
+  return result.problems?.length ? ". It was " + result.problems.join(", ") : "";
+}
+
 function describe() {
   element("power-note").textContent = result.power_note;
   const end = result.time.length - 1;
   element("status").textContent = result.impactTime === null
     ? `Still flying after ${result.time[end].toFixed(0)} s, ${result.height[end].toFixed(1)} m high`
-    : `${result.outcome}: reached the ground after ${result.impactTime.toFixed(2)} s at ${result.impactSpeed.toFixed(1)} m/s`;
+    : `${result.outcome}: reached the ground after ${result.impactTime.toFixed(2)} s at ${result.impactSpeed.toFixed(1)} m/s${why()}`;
 }
 
 function frameAt(flight) {

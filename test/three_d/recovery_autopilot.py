@@ -5,10 +5,11 @@ from functools import lru_cache
 
 import numpy as np
 
-from dronesim.quick import for_batch
+from dronesim.checks import delay_steps
+from dronesim.quick import for_batch, motor_target, step
 from full_drone import GRAVITY
-from pid_autopilot import pid_autopilot
-from quick_full_drone import axes_of, make_motion
+from pid_autopilot import landing_speed, pid_autopilot
+from quick_full_drone import axes_of, make_motion, with_unit_attitude
 
 SPIN_STEP = 2.0
 FASTEST_SPIN = 40.0
@@ -18,7 +19,9 @@ SIDE_PULL, SIDE_BRAKE, SIDE_MEMORY = 0.5, 1.0, 0.1
 SIDE_RANGE, SIDE_SPEED, SIDE_WAIT, SIDE_LIMIT = 6.0, 0.3, 1.0, 2.5
 MAX_LEAN = math.tan(math.radians(20))
 HEIGHT_PULL = 1.0
-MAX_CLIMB = 1.5
+MAX_CLIMB, MAX_DESCENT = 1.5, 3.0
+CAUGHT_SPIN, CAUGHT_SPEED = 0.9, 0.5
+TRUST_IN_READING = 0.3
 MEMORY_GAIN, MEMORY_LIMIT = 0.5, 0.5
 
 
@@ -167,22 +170,60 @@ def plan_spin_up(drone, failed, dt):
     return model.working, model.pair, way, spins, plan[::-1]
 
 
-def recovery_autopilot(drone, target, failure, notice_delay=0.0, dt=0.005):
-    ordinary = pid_autopilot(drone, target, dt)
+class Forecast:
+    def __init__(self, drone, failure, dt, control_delay):
+        self.motion, self.dt = make_motion(drone), dt
+        self.on = [0 if motor in failure.motors else 1 for motor in range(4)]
+        self.waiting = delay_steps(control_delay, dt)
+        self.forget()
+
+    def forget(self):
+        self.sent, self.last = [], None
+
+    def ahead(self, state, command):
+        targets = [motor_target(power) for power in command]
+        return with_unit_attitude(step(lambda now: self.motion(now, targets, self.on), state, self.dt))
+
+    def improve(self, state):
+        if self.last is not None:
+            expected = self.ahead(self.last, self.sent[0])
+            same_way = sum(a * b for a, b in zip(expected[6:10], state[6:10])) >= 0
+            facing = expected[6:10] if same_way else [-part for part in expected[6:10]]
+            guess = [*state[:6], *facing, *expected[10:13], *state[13:]]
+            trust = TRUST_IN_READING
+            state = with_unit_attitude([trust * a + (1 - trust) * b for a, b in zip(state, guess)])
+        self.last = state
+        for command in self.sent[1:]:
+            state = self.ahead(state, command)
+        return state
+
+    def remember(self, command):
+        self.sent = [*(self.sent or [command] * self.waiting), command][-self.waiting - 1 :]
+
+
+def recovery_autopilot(drone, target, failure, notice_delay=0.0, dt=0.005, land=False, control_delay=0.0):
+    ordinary = pid_autopilot(drone, target, dt, land and not failure.motors)
     if not failure.motors:
         return ordinary
     working, pair, way, spins, plan = plan_spin_up(drone, failure.motors, dt)
     shed = 1.0 if len(working) == 2 else 0.5
     memory = waited = 0.0
     side_memory = [0.0, 0.0]
+    aim, caught = None, False
+    forecast = Forecast(drone, failure, dt, control_delay)
 
     def steer(time, state):
-        nonlocal memory, waited
+        nonlocal memory, waited, aim, caught
         if time == 0:
             memory = waited = 0.0
+            aim, caught = None, False
+            forecast.forget()
             side_memory[:] = [0.0, 0.0]
         if time < failure.time + notice_delay - 1e-9:
-            return ordinary.steer(time, state)
+            command = ordinary.steer(time, state)
+            forecast.remember(command)
+            return command
+        state = forecast.improve(state)
         x, y, z, vx, vy, vz = state[:6]
         axes = axes_of(*state[6:10])
         commands, gains = plan[min(bisect_left(spins, state[12] * way), len(spins) - 1)]
@@ -203,10 +244,15 @@ def recovery_autopilot(drone, target, failure, notice_delay=0.0, dt=0.005):
         flat = math.hypot(ahead, across)
         lean = math.atan2(flat, above) / max(1e-9, flat)
 
-        error = target[2] - z
+        aim = (z if land else target[2]) if aim is None else aim
+        if land and not caught and state[12] * way > CAUGHT_SPIN * spins[-1] and vz > -CAUGHT_SPEED:
+            aim, caught = z, True
+        sinking = landing_speed(aim) if caught else 0.0
+        aim += sinking * dt
+        error = aim - z
         if abs(error) < 1:
             memory = max(-MEMORY_LIMIT, min(MEMORY_LIMIT, memory + MEMORY_GAIN * error * dt))
-        climb = max(-MAX_CLIMB, min(MAX_CLIMB, HEIGHT_PULL * error + memory))
+        climb = max(-MAX_DESCENT, min(MAX_CLIMB, sinking + HEIGHT_PULL * error + memory))
 
         speeds = [state[13 + motor] for motor in working]
         current = [state[10], state[11], ahead * lean, across * lean, vz - climb, *speeds, 1.0]
@@ -216,6 +262,8 @@ def recovery_autopilot(drone, target, failure, notice_delay=0.0, dt=0.005):
         excess = shed * max(0.0, max(power[motor] for motor in pair) - 1)
         for motor in pair:
             power[motor] -= excess
-        return [max(0.0, min(1.0, value)) for value in power]
+        command = [max(0.0, min(1.0, value)) for value in power]
+        forecast.remember(command)
+        return command
 
     return for_batch(steer, remembers=True)
