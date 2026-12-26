@@ -76,7 +76,7 @@ export function createData(root, make, pick) {
   const bar = make("div", { className: "bar" }, make("h2", { textContent: "Live data" }), choose, shrink);
   const list = make("div", { className: "readings" });
   const gauges = make("div", { className: "gauges" });
-  const [says, truth, doubt] = [make("b", {}), make("span", {}), make("small", { textContent: "It never practiced with this setup" })];
+  const [says, truth, doubt] = [make("b", {}), make("span", {}), make("small", { textContent: "Outside its training" })];
   const spotter = make("div", { className: "spotter" }, make("h3", { textContent: SPOTTER }), says, truth, doubt);
   const boxes = {};
   const menu = make("fieldset", { className: "choices", hidden: true }, make("legend", { textContent: "Readings to show" }));

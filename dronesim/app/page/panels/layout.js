@@ -1,11 +1,11 @@
 const SAVED = "drone-layout";
 const RAIL = 52;
 const LIMITS = { side: [272, 640], outliner: [90, 900], graph: [70, 420] };
-const START = { side: 356, outliner: 252, graph: 116, sideOpen: true, outlinerOpen: true, graphOpen: true };
+const START = { side: 356, outliner: 252, graph: 176, sideOpen: true, outlinerOpen: true, graphOpen: true };
 const SMALL = { ...START, sideOpen: false, outlinerOpen: false };
 const SHAPES = { wide: { ...START, sideOpen: innerWidth >= 900 }, sheet: SMALL, short: { ...SMALL, side: 300, graphOpen: false } };
 const SHEET = 0.56;
-const [HEADER, TALL_HEADER, ROOMY] = [44, 84, 620];
+const [HEADER, TALL_HEADER, ROOMY] = [44, 84, 940];
 const SMALLEST_VIEW = 260;
 
 export const calm = () => document.body.classList.contains("calm") || matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -62,10 +62,11 @@ export function createLayout({ work, side, handles, toggles, onChange }) {
     const width = Math.min(fit("side", state.side), work.clientWidth - RAIL);
     const graph = fit("graph", state.graph);
     const beside = RAIL + (state.sideOpen && !sheet ? width : 0);
-    const header = form !== "short" && work.clientWidth - beside <= ROOMY ? TALL_HEADER : HEADER;
+    const header = form !== "short" && work.clientWidth - beside <= ROOMY * grown() ? TALL_HEADER : HEADER;
     const floor = header + (state.graphOpen ? graph : 0);
     const raised = Math.round(work.clientHeight * SHEET);
     const style = document.body.style;
+    document.body.classList.toggle("tall", header === TALL_HEADER);
     style.setProperty("--side", `${width}px`);
     style.setProperty("--cover", `${beside}px`);
     style.setProperty("--sheet", `${raised}px`);

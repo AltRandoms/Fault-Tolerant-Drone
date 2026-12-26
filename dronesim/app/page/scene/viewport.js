@@ -494,7 +494,6 @@ export function createViewport(canvas, labels, actions) {
     dirty = true;
     if (where !== "sandbox") return;
     if (done.mode === "pinch") return;
-    if (done.moved || (done.mode === "orbit" && !done.click)) actions.moved();
     if (event.type === "pointercancel") { actions.settle(); return; }
     if (done.mode === "stamp") { stamp = null; actions.addPiece(done.piece); }
     if (done.mode === "new") { ghost = null; actions.addArea(below(done.area)); }

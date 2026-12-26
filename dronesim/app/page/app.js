@@ -8,14 +8,13 @@ import { MOTOR_KEYS, createPanels, groupOf } from "/panels/settings.js";
 import { hexColor } from "/scene/renderer.js";
 import { createSections } from "/panels/sections.js";
 import { fontsReady } from "/panels/theme.js";
-import { METRICS, createTimeline } from "/panels/timeline.js";
+import { createTimeline } from "/panels/timeline.js";
 import { createTrain } from "/panels/train.js";
 import { VIEWS, idle } from "/scene/crowd.js";
 import { createViewport } from "/scene/viewport.js";
 
 const ACCENTS = { Red: "#e0312a", Blue: "#1f7fe8", Orange: "#f08a13", Green: "#25a65a" };
 const TOUCH = matchMedia("(pointer: coarse)").matches;
-const HINTED = "drone-hinted";
 const SAVED = "drone-sandbox";
 const GROUND = ["ground", "ground_height", "ground_size", "ground_seed"];
 const BRUSHES = { Hill: { size: 9, height: 2 }, Dip: { size: 9, height: 2 }, Ridge: { size: 9, height: 3 }, Cliff: { size: 9, height: 3 }, Plateau: { size: 6, height: 3 }, Flat: { size: 4, height: 1 } };
@@ -38,13 +37,11 @@ let retry = null;
 let settled = null;
 let history = [];
 let undone = [];
-let metric = "Height";
 let followNext = true;
 let wasLocked = false;
 let warning = null;
 let notice = "";
 let waitingLong = false;
-let hinted = recall(HINTED).done === true;
 let drift = [0, 0, 0];
 let land = "";
 let flownOver = "";
@@ -73,7 +70,7 @@ const app = {
   },
 
   locked: () => Boolean(result) && (playing || clock > 0),
-  blocked(text = "Editing is locked during a flight. Press Esc to go back to the start.") {
+  blocked(text = "Locked while flying. Press Esc.") {
     notice = text;
     element("alert").textContent = "";
     setTimeout(() => { element("alert").textContent = text; }, 50);
@@ -210,7 +207,7 @@ const app = {
   addPiece(piece) {
     if (app.locked()) { app.blocked(); return; }
     const { ground_pieces: pieces } = app.values;
-    if (pieces.length >= setting("ground_pieces").most) { app.blocked(`That's the most shapes one terrain can have, ${pieces.length}. Delete one first.`); return; }
+    if (pieces.length >= setting("ground_pieces").most) { app.blocked(`${pieces.length} shapes at most`); return; }
     app.selected = { kind: "piece", index: pieces.length };
     app.set({ ground_pieces: [...pieces, tidied(piece)] });
   },
@@ -232,12 +229,6 @@ const app = {
     const chosen = app.selected;
     app.addPiece(["Flat", side, forward, Math.max(4, radius + 2), 1, 0]);
     app.select(chosen);
-  },
-  moved() {
-    if (hinted) return;
-    hinted = true;
-    remember(HINTED, { done: true });
-    show();
   },
   liftDrone(spot) {
     app.moveDrone(spot);
@@ -263,16 +254,16 @@ const lastTime = () => result.time[result.time.length - 1];
 
 const accent = () => hexColor(ACCENTS[app.look.accent]);
 const viewport = createViewport(element("scene"), element("labels"), app);
-const timeline = createTimeline(element("timeline"), (time) => moveTo(time));
+const timeline = createTimeline(element("timeline"), element("feed"), (time) => moveTo(time));
 const panels = createPanels({ items: element("items"), title: element("details-title"), search: element("search"), fields: element("fields"), groups: element("groups"), details: element("details") }, app);
 const data = createData(element("data"), make, (motor) => app.openMotor(motor));
 startTooltips(element("tip"));
 const train = createTrain({
-  page: element("train"), primary: element("train-play"), over: element("train-over"), phases: element("phases"), about: element("phase"), machine: element("train-hardware"), fields: element("train-fields"), card: element("train-card"),
-  status: element("train-status"), note: element("train-note"), watching: element("watching"), newest: element("newest"), graph: element("train-graph"), lamp: element("train-lamp"),
+  page: element("train"), primary: element("train-play"), over: element("train-over"), phases: element("phases"), machine: element("train-hardware"), fields: element("train-fields"), card: element("train-card"),
+  status: element("train-status"), watching: element("watching"), feed: element("train-feed"), newest: element("newest"), graph: element("train-graph"), lamp: element("train-lamp"),
 }, { viewport, accent, refreshSwitch: (busy) => { element("busy").hidden = !busy; } });
 const sections = createSections({
-  menu: element("home"), toolbar: element("toolbar"), switcher: element("modes"), thumb: element("thumb"), last: element("last"),
+  menu: element("home"), toolbar: element("toolbar"), switcher: element("modes"), thumb: element("thumb"),
   pages: { menu: element("home"), sandbox: element("sandbox"), train: element("train") },
 }, {
   viewport,
@@ -282,7 +273,6 @@ const sections = createSections({
     if (next === "sandbox") layout?.apply(false);
     if (next === "train") train.enter();
   },
-  describe: (name) => (name === "train" ? train.describe() : `Sandbox, ${element("scenario").textContent}`),
 });
 const comfortSwitch = (label, key) => ({ label, get: () => comfort[key], set: (on) => setComfort({ [key]: on }) });
 const effectSwitch = (label, key) => ({ label, get: () => effects[key], set: (on) => { effects[key] = on; keepComfort(); } });
@@ -307,7 +297,7 @@ const menu = createMenu({ root: element("menu"), button: element("menu-button"),
 });
 
 function save() {
-  remember(SAVED, { values: app.values, look: app.look, follow: app.follow, metric });
+  remember(SAVED, { values: app.values, look: app.look, follow: app.follow });
 }
 
 function usable(item, value) {
@@ -427,7 +417,7 @@ async function calculate() {
   while (wanted) {
     const job = wanted;
     wanted = null;
-    const slow = setTimeout(() => { waitingLong = true; say("Calculating the flight"); show(); }, 300);
+    const slow = setTimeout(() => { waitingLong = true; say("Calculating"); show(); }, 300);
     try {
       const [answer] = await Promise.all([send("/run", job.values), shapeLand()]);
       accept(answer, job);
@@ -467,19 +457,18 @@ function accept(answer, job) {
 }
 
 function say(text, lamp = "", note = "") {
-  element("status").textContent = element("status").dataset.tip = text;
+  element("status").textContent = text;
+  element("status").dataset.tip = note || text;
   element("lamp").className = `lamp ${lamp}`;
-  element("note").textContent = element("note").dataset.tip = note;
 }
 
 function describe() {
   const { impactTime, impactSpeed, outcome, problems, power_note: note } = result;
-  const lowest = Math.min(...result.height);
   const reasons = problems.map((problem) => (problem === "ground too steep" ? `ground too steep, ${result.slope.toFixed(0)}°` : problem));
   const strong = impactTime === null
-    ? `Still flying after ${lastTime().toFixed(0)} s, never below ${lowest.toFixed(1)} m`
-    : `${outcome} after ${impactTime.toFixed(1)} s at ${impactSpeed.toFixed(1)} m/s${reasons.length ? `: ${reasons.join(", ")}` : ""}`;
-  say(strong, impactTime === null ? "flying" : outcome === "Crash" ? "crashed" : "landed", note);
+    ? "Still flying"
+    : `${outcome}, ${problems.includes("ground too steep") ? `${result.slope.toFixed(0)}° slope` : `${impactSpeed.toFixed(1)} m/s`}`;
+  say(strong, impactTime === null ? "flying" : outcome === "Crash" ? "crashed" : "landed", [reasons.length ? `${reasons.join(", ")}.` : "", note].filter(Boolean).join(" "));
 }
 
 function airNow() {
@@ -551,7 +540,7 @@ function show() {
     effects,
   }, app.follow && followNext && !(waiting && viewport.busy));
   followNext = true;
-  timeline.update({ flight: result, clock, metric, events: eventsOf(result), motor: selected.kind === "motor" ? selected.index : null });
+  timeline.update({ flight: result, clock, events: eventsOf(result), motor: selected.kind === "motor" ? selected.index : null });
   data.update(result, frame);
   panels.picture({
     accent: accent(),
@@ -561,14 +550,13 @@ function show() {
     turns: now.turns,
     power: result.power[frame],
   });
-  element("clock").textContent = `${clock.toFixed(2)} s of ${lastTime().toFixed(0)} s`;
+  element("clock").textContent = `${clock.toFixed(2)} / ${lastTime().toFixed(0)} s`;
   element("stop").disabled = waiting;
   element("hint").classList.toggle("warn", Boolean(warning));
   element("hint").textContent = warning ? notice
-    : waitingLong && !waiting ? "Working out what happens next" : app.tool === "area" ? "Click to add an area, or drag to set its size. Press 1 when you are done."
-    : app.tool === "ground" ? `${TOUCH ? "Tap" : "Click"} the ground to add a ${app.brush === "Flat" ? "flat spot" : app.brush.toLowerCase()}, or drag to set its ${["Ridge", "Cliff"].includes(app.brush) ? "size and direction" : "size"}.${TOUCH ? "" : " Press 1 when you are done."}`
-    : selected.kind === "motor" ? "Double-click a motor to break or repair it."
-      : waiting && !hinted ? `Drag the drone or an arrow to move it. Drag empty space to look around, ${TOUCH ? "pinch" : "scroll"} to zoom.` : "";
+    : waitingLong && !waiting ? "Calculating" : app.tool === "area" ? `${TOUCH ? "Tap" : "Click"} or drag to add an area`
+    : app.tool === "ground" ? `${TOUCH ? "Tap" : "Click"} or drag to add a ${app.brush === "Flat" ? "flat spot" : app.brush.toLowerCase()}`
+    : selected.kind === "motor" ? "Double-click to break or repair" : "";
   element("hint").hidden = !element("hint").textContent;
 }
 
@@ -649,7 +637,6 @@ element("follow").onclick = () => { setFollow(!app.follow); save(); };
 element("overview").onclick = fitView;
 element("undo").onclick = undo;
 element("redo").onclick = redo;
-element("metric").onchange = (event) => { metric = event.target.value; save(); show(); };
 
 function changePace(way) {
   const pace = element("pace");
@@ -672,6 +659,7 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Tab") document.body.classList.add("tabbing");
   if (menu.open) return;
   if (sections.open === "menu" && !event.ctrlKey && !event.altKey && !event.metaKey) sections.key(event);
+  if (sections.open === "train" && event.key.toLowerCase() === "t" && !event.ctrlKey && !event.altKey && !event.metaKey && !event.target.closest("input, select")) train.flip();
   if (sections.open !== "sandbox") return;
   const typing = event.target.closest("input, select");
   if ((event.ctrlKey || event.metaKey) && /^[zy]$/i.test(event.key) && !typing) {
@@ -697,6 +685,7 @@ document.addEventListener("keydown", (event) => {
     r: () => { if (result) { moveTo(0); togglePlay(); } },
     c: () => element("follow").click(),
     g: () => layout.open("graph"),
+    t: () => timeline.flip(),
     l: () => data.toggle(),
     n: () => data.spot(!data.spotting),
     "?": () => menu.show("Help"),
@@ -762,11 +751,8 @@ async function open() {
   app.values = { ...defaults(), ...(saved.values ? Object.fromEntries(own) : sandbox.presets["Fly a route"]) };
   if (Object.hasOwn(ACCENTS, saved.look?.accent)) app.look.accent = saved.look.accent;
   if (saved.look?.size >= 1 && saved.look.size <= 8) app.look.size = saved.look.size;
-  if (Object.hasOwn(METRICS, saved.metric)) metric = saved.metric;
   settled = JSON.stringify(app.values);
   showHistory();
-  element("metric").replaceChildren(...Object.keys(METRICS).map((name) => make("option", { value: name, textContent: name })));
-  element("metric").value = metric;
   menu.fill(Object.keys(sandbox.presets));
   setFollow(saved.follow !== false);
   app.setTool("select");

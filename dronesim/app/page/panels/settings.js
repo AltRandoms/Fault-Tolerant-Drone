@@ -44,14 +44,14 @@ const SHORT = {
   ...Object.fromEntries(MOTOR_KEYS.flatMap((key, motor) => [[`${key}_wear`, MOTOR_NAMES[motor]], [`${key}_time`, MOTOR_NAMES[motor]], [key, `${MOTOR_NAMES[motor]} power`]])),
 };
 const TILES = {
-  mode: { Autopilot: ["Autopilot", "Flies itself"], "Fixed power": ["Manual", "You set each motor's power, and nothing corrects it"] },
+  mode: { Autopilot: ["Autopilot", "Flies itself"], "Fixed power": ["Manual", "Set each motor yourself"] },
   goal: { "Stay in the air": ["Stay up", "Fly the route, then hold the last place"], Land: ["Land", "Fly the route, then land"] },
   facing: { "Where it flies": ["Route", "The front turns toward the next area"], "Straight ahead": ["Forward", "The front always points forward"] },
-  ground: { Flat: ["Flat", "Level ground everywhere"], Hills: ["Hills", "Wide, round hills"], Ridges: ["Ridges", "Long crests with valleys between them"], Rough: ["Rough", "Hills covered in smaller bumps"], Cliffs: ["Cliffs", "Level steps with sheer sides"], Mixed: ["Mixed", "Flat ground, hills, ridges, rough ground and cliffs together"] },
+  ground: { Flat: ["Flat", "Level ground everywhere"], Hills: ["Hills", "Wide, round hills"], Ridges: ["Ridges", "Long crests with valleys between them"], Rough: ["Rough", "Hills covered in smaller bumps"], Cliffs: ["Cliffs", "Level steps with sheer sides"], Mixed: ["Mixed", "All of them together"] },
   told: { "Not told": ["Unaware", "The autopilot doesn't know a motor broke"], "Told which motor": ["Told", "The recovery autopilot takes over"] },
 };
 const HELP = {
-  ground_height: "From the lowest to the highest point of the arena", ground_size: "About how far apart the hills or steps are", ground_seed: "The same number always gives the same terrain",
+  ground_height: "Lowest to highest point", ground_size: "Distance between hills", ground_seed: "Same number, same terrain",
   size: "Motor to opposite motor", facing: "Which way the front points", lean_side: "Right is positive", lean_forward: "Forward is positive", spin: "Counterclockwise is positive", wind_way: "0° is forward, 90° is right",
   wear_speed: "Counts until a motor fails", front: "50% is balanced", told: "Told: the recovery autopilot takes over",
 };
@@ -144,23 +144,21 @@ export function createPanels({ items, title, search, fields, groups, details }, 
       const words = make("p", { className: "message steep" });
       const share = make("span", {});
       words.setAttribute("role", "status");
-      words.append(share, make("br", {}), make("i", { ariaHidden: true }), "Striped slopes are too steep.");
+      words.append(make("i", { ariaHidden: true }), share);
       const again = make("div", { className: "actions" }, make("button", { textContent: "New terrain", onclick: () => app.set({ ground_seed: Math.floor(Math.random() * (settings.ground_seed.high + 1)) }) }));
       kit.watch(() => {
         [again.hidden, words.hidden] = [values().ground === "Flat", values().ground === "Flat" && !values().ground_pieces.length];
-        share.textContent = `${Math.round(app.gentle * 100)}% of the arena is gentle enough to land on. `;
+        share.textContent = `${100 - Math.round(app.gentle * 100)}% too steep to land`;
       });
       return make("div", {}, again, words);
     },
     pieces: () => {
-      const words = make("p", { className: "message" });
       const [add, clear] = [make("button", { textContent: "Add shapes", onclick: () => app.setTool("ground") }), make("button", { textContent: "Remove all", onclick: () => app.set({ ground_pieces: [] }) })];
       kit.watch(() => {
         const { length } = values().ground_pieces;
-        words.textContent = length ? `${length} of ${settings.ground_pieces.most} shapes. They sit on top of the terrain above.` : "Place hills, ridges, cliffs and flat spots yourself.";
         [add.disabled, clear.disabled] = [length >= settings.ground_pieces.most, !length];
       });
-      return make("div", {}, words, make("div", { className: "actions" }, add, clear));
+      return make("div", { className: "actions" }, add, clear);
     },
     accent: () => {
       const swatches = Object.entries(app.accents).map(([name, color]) => {
@@ -175,13 +173,12 @@ export function createPanels({ items, title, search, fields, groups, details }, 
     },
     size_drawn: () => {
       const { box, input } = number({ low: 1, high: 8, step: 0.5, unit: "× real size", get: () => app.look.size, set: (size) => app.setLook({ size }) });
-      return live(row("Drawn size", box, { target: input, help: "Only changes the picture, not the physics", back: { text: "3", needed: () => app.look.size !== 3, run: () => app.setLook({ size: 3 }) } }));
+      return live(row("Drawn size", box, { target: input, help: "Picture only", back: { text: "3", needed: () => app.look.size !== 3, run: () => app.setLook({ size: 3 }) } }));
     },
     areas: () => {
       const route = values().route;
-      const text = values().mode === "Fixed power" ? "Manual control ignores the route. Switch the pilot to Autopilot to fly it."
-        : route.length ? "The drone flies through the areas in order, then stays at the last one." : "No areas yet, so the drone holds its starting place.";
-      return make("div", {}, make("p", { className: "message", textContent: text }),
+      const ignored = values().mode === "Fixed power" ? [make("p", { className: "message warned", textContent: "Ignored in Manual" })] : [];
+      return make("div", {}, ...ignored,
         make("div", { className: "actions" }, make("button", { textContent: "Add area", onclick: () => app.setTool("area"), disabled: route.length >= settings.route.most }),
           make("button", { textContent: "Clear route", onclick: () => app.set({ route: [] }), disabled: !route.length })));
     },
@@ -202,15 +199,15 @@ export function createPanels({ items, title, search, fields, groups, details }, 
       () => vector("Location", limits, () => get().slice(0, 3), (spot, dragging) => change([...spot, get()[3]], dragging)),
       () => {
         const { box, input } = number({ ...limits[3], unit: "m", get: () => get()[3], set: (radius, dragging) => change([...get().slice(0, 3), radius], dragging) });
-        return row("Radius", box, { target: input, help: "The drone moves on once it is inside, within 1 m of the height" });
+        return row("Radius", box, { target: input, help: "How close counts as reached" });
       },
       () => {
         const words = make("p", { className: "message warned" });
-        const steep = make("div", {}, words, make("div", { className: "actions" }, make("button", { textContent: "Flatten the ground below", onclick: () => app.flattenBelow(get()) })));
+        const steep = make("div", {}, words, make("div", { className: "actions" }, make("button", { textContent: "Flatten ground", onclick: () => app.flattenBelow(get()) })));
         kit.watch(() => {
           const slope = app.steepBelow(get());
           steep.hidden = slope <= app.steepest;
-          words.textContent = `The ground below is ${slope.toFixed(0)}° steep. The drone can only land on ${app.steepest.toFixed(0)}° or less.`;
+          words.textContent = `${slope.toFixed(0)}° slope, too steep to land`;
         });
         return steep;
       },
@@ -243,7 +240,7 @@ export function createPanels({ items, title, search, fields, groups, details }, 
       () => row("Location", make("div", { className: "vector two" }, ...[[1, sides], [2, forwards]].map(([at, limits], axis) => number({ ...limits, axis: AXES[axis][1], name: `Location ${AXES[axis][0].toLowerCase()}, meters`, get: () => get()[at], set: (value, dragging) => change(at, value, dragging) }).box)), { help: "Side and forward, in meters" }),
       () => field(kind === "Ridge" ? "Half length" : "Radius", 3, { ...sizes, unit: "m" }, "From its middle to its edge"),
       ...(kind === "Flat" ? [] : [() => field(kind === "Dip" ? "Depth" : "Height", 4, { ...heights, unit: "m" }, "Compared with the ground around it")]),
-      ...(directed ? [() => field("Direction", 5, { low: 0, high: 355, step: 5, unit: "°", wraps: true }, kind === "Cliff" ? "The way the sheer side faces. 0° is forward, 90° is right" : "The way the crest runs. 0° is forward, 90° is right")] : []),
+      ...(directed ? [() => field("Direction", 5, { low: 0, high: 355, step: 5, unit: "°", wraps: true }, kind === "Cliff" ? "0° is forward, 90° is right" : "The way the crest runs. 0° is forward, 90° is right")] : []),
       () => make("div", { className: "actions" },
         make("button", { textContent: "Copy", onclick: () => app.copyPiece(index) }),
         make("button", { textContent: "Delete shape", onclick: () => app.removePiece(index) })),
@@ -345,7 +342,7 @@ export function createPanels({ items, title, search, fields, groups, details }, 
         section.ontoggle = () => (section.open ? closed.delete(name) : closed.add(name));
         return section;
       });
-      fields.replaceChildren(...(sections.length ? sections : [make("p", { className: "message", textContent: "No setting has that name. Try a word like wind, mass or delay." })]));
+      fields.replaceChildren(...(sections.length ? sections : [make("p", { className: "message", textContent: "No results" })]));
       fields.scrollTop = 0;
     }
     kit.refresh();
@@ -355,7 +352,7 @@ export function createPanels({ items, title, search, fields, groups, details }, 
     fields.querySelectorAll("details").forEach((section) => { section.hidden = [...section.children].slice(1).every((node) => node.hidden || (node.matches(".tile-grid") && [...node.children].every((tile) => tile.hidden))); });
     const all = [...fields.querySelectorAll("details")];
     fields.querySelector(".unused")?.remove();
-    if (query && all.length && all.every((section) => section.hidden)) fields.append(make("p", { className: "message unused", textContent: "That setting only counts with another choice, such as a different pilot or more wind." }));
+    if (query && all.length && all.every((section) => section.hidden)) fields.append(make("p", { className: "message unused", textContent: "Not used in this setup" }));
     fields.querySelectorAll(".row, .actions, .tiles").forEach((node) => { node.inert = locked && !("live" in node.dataset); });
   }
 

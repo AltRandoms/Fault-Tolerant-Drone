@@ -1,0 +1,280 @@
+import { make } from "/panels/fields.js";
+import { grown, recall, remember } from "/panels/layout.js";
+import { faded, tone, type } from "/panels/theme.js";
+
+const SAVED = "drone-graph";
+const MOST = 4;
+const NARROW = 560;
+const TOP = 20;
+const BOTTOM = 20;
+const SPACE = 7;
+const AHEAD = 0.5;
+const known = new WeakMap();
+
+function niceStep(span, count) {
+  const rough = span / count;
+  const power = 10 ** Math.floor(Math.log10(rough));
+  return [1, 2, 5, 10].map((share) => share * power).find((step) => step >= rough * (1 - 1e-9));
+}
+
+function lastBefore(xs, x) {
+  let [low, high] = [0, xs.length];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (xs[middle] <= x + 1e-6) low = middle + 1;
+    else high = middle;
+  }
+  return low - 1;
+}
+
+function extents(ys) {
+  if (!known.has(ys)) {
+    const [lows, highs] = [new Float32Array(ys.length), new Float32Array(ys.length)];
+    let [low, high] = [Infinity, -Infinity];
+    ys.forEach((value, index) => {
+      low = Math.min(low, value);
+      high = Math.max(high, value);
+      [lows[index], highs[index]] = [low, high];
+    });
+    known.set(ys, { lows, highs });
+  }
+  return known.get(ys);
+}
+
+function scaleOf({ lines, low, high }, now, rows) {
+  let [from, to] = [low ?? Infinity, high ?? -Infinity];
+  lines.forEach(({ xs, ys }) => {
+    const last = lastBefore(xs, now);
+    if (last < 0) return;
+    const { lows, highs } = extents(ys);
+    from = Math.min(from, lows[last]);
+    to = Math.max(to, highs[last]);
+  });
+  if (!Number.isFinite(from)) from = 0;
+  if (!Number.isFinite(to)) to = from + 1;
+  if (to - from < 1) { to += 0.5; if (low === undefined) from -= 0.5; }
+  const step = niceStep(to - from, rows);
+  return { low: Math.floor(from / step + 1e-6) * step, high: Math.ceil(to / step - 1e-6) * step, step };
+}
+
+export function createFeed(root, name, channels, start, onChange) {
+  const saved = recall(SAVED)[name] || {};
+  const real = Array.isArray(saved.shown) ? [...new Set(saved.shown)].filter((channel) => Object.hasOwn(channels, channel)).slice(0, MOST) : [];
+  let shown = real.length ? real : start;
+  let live = saved.live === true;
+  const chips = Object.entries(channels).map(([channel, { tip }]) => {
+    const button = make("button", { type: "button", textContent: channel, onclick: () => toggle(channel) });
+    if (tip) button.dataset.tip = tip;
+    return button;
+  });
+  const modes = [["Live", "Draw the graph as it happens"], ["Full", "Show all of it at once"]].map(([word, tip]) => {
+    const button = make("button", { type: "button", textContent: word, onclick: () => setLive(word === "Live") });
+    button.dataset.tip = tip;
+    return button;
+  });
+  const groups = [make("div", { className: "channels" }, ...chips), make("div", { className: "switch" }, ...modes)];
+  ["Channels", "Graph feed"].forEach((label, index) => { groups[index].setAttribute("role", "group"); groups[index].setAttribute("aria-label", label); });
+  root.replaceChildren(...groups);
+
+  function mark() {
+    chips.forEach((button) => button.setAttribute("aria-pressed", shown.includes(button.textContent)));
+    modes.forEach((button) => button.setAttribute("aria-pressed", (button.textContent === "Live") === live));
+  }
+  function changed() {
+    remember(SAVED, { ...recall(SAVED), [name]: { shown, live } });
+    mark();
+    onChange();
+  }
+  function toggle(channel) {
+    if (!shown.includes(channel)) shown = [...shown, channel].slice(-MOST);
+    else if (shown.length > 1) shown = shown.filter((other) => other !== channel);
+    changed();
+  }
+  function setLive(value) { live = value; changed(); }
+  mark();
+
+  return { get live() { return live; }, get shown() { return Object.keys(channels).filter((channel) => shown.includes(channel)); }, flip: () => setLive(!live) };
+}
+
+export function createGraph(canvas, pick) {
+  const pen = canvas.getContext("2d");
+  let view = null;
+  let over = null;
+  let dragging = false;
+  let box = null;
+
+  const reach = () => Math.min(view.to, view.now);
+  const placeOf = (event) => Math.max(view.from, Math.min(reach(), view.from + ((event.clientX - canvas.getBoundingClientRect().left - box.left) / box.wide) * (view.to - view.from)));
+  const ready = () => Boolean(view && box);
+
+  canvas.onpointerdown = (event) => {
+    if (!ready() || event.button) return;
+    dragging = !view.live;
+    if (dragging) canvas.setPointerCapture(event.pointerId);
+    pick(placeOf(event));
+  };
+  canvas.onpointermove = (event) => {
+    if (!ready()) return;
+    over = event;
+    if (dragging) pick(placeOf(event));
+    else draw();
+  };
+  canvas.onpointerup = canvas.onpointercancel = () => { dragging = false; };
+  canvas.onpointerleave = () => { over = null; draw(); };
+  new ResizeObserver(() => draw()).observe(canvas);
+
+  function trace({ xs, ys, color, dots }, x, y, share) {
+    const last = lastBefore(xs, reach());
+    const first = Math.max(0, lastBefore(xs, view.from));
+    if (last < 0) return;
+    const every = Math.max(1, Math.floor((last - first) / (box.wide * 2)));
+    pen.strokeStyle = color;
+    pen.beginPath();
+    for (let index = first; index <= last; index += every) pen[index === first ? "moveTo" : "lineTo"](x(xs[index]), y(ys[index]));
+    pen.lineTo(x(xs[last]), y(ys[last]));
+    const split = view.dimAhead ? Math.max(box.left, x(view.head)) : box.left + box.wide;
+    [[box.left, split, 1], [split, box.left + box.wide, AHEAD]].forEach(([from, to, strength]) => {
+      if (to <= from) return;
+      pen.save();
+      const part = new Path2D();
+      part.rect(from, 0, to - from, canvas.clientHeight);
+      pen.clip(part);
+      pen.globalAlpha = share * strength;
+      pen.stroke();
+      pen.restore();
+    });
+    if (!dots) return;
+    for (let index = first; index <= last; index += 1) {
+      if (xs[index] < view.from) continue;
+      const picked = Math.abs(xs[index] - view.head) < 1e-6;
+      pen.fillStyle = picked ? tone("amber") : tone("field");
+      pen.strokeStyle = picked ? tone("amber") : color;
+      pen.beginPath(); pen.arc(x(xs[index]), y(ys[index]), picked ? 5 : 3.5, 0, Math.PI * 2); pen.fill(); pen.stroke();
+    }
+  }
+
+  function drawLane(lane, top, tall, x, narrow, spot) {
+    const roomy = tall > 48 * grown();
+    const [upper, lower] = [top + SPACE + (narrow && roomy ? 13 * grown() : 0), top + tall - SPACE];
+    const { low, high, step } = scaleOf(lane, view.now, Math.max(1, Math.min(6, Math.floor((lower - upper) / (26 * grown())))));
+    const y = (value) => lower - ((value - low) / (high - low)) * (lower - upper);
+    pen.font = type(400, "data", 11);
+    pen.textAlign = "right";
+    pen.lineWidth = 1;
+    for (let mark = low; mark <= high + step / 2; mark += step) {
+      const line = Math.round(y(mark)) + 0.5;
+      pen.strokeStyle = faded("quiet", Math.abs(mark) < 1e-9 ? 0.4 : 0.13);
+      pen.beginPath(); pen.moveTo(box.left, line); pen.lineTo(box.left + box.wide, line); pen.stroke();
+      pen.fillStyle = tone("quiet");
+      pen.fillText(Number(mark.toFixed(2)), box.left - 7, line);
+    }
+    pen.lineWidth = 1.6;
+    pen.lineJoin = "round";
+    lane.lines.forEach((line) => trace(line, x, y, line.faint ? 0.25 : 1));
+
+    const values = lane.lines.map(({ xs, ys, color }) => {
+      const at = lastBefore(xs, spot);
+      return { color: lane.lines.length > 1 ? color : tone("ink"), at, text: at < 0 ? "–" : (Math.round(ys[at] * 10 ** lane.digits) / 10 ** lane.digits + 0).toFixed(lane.digits) };
+    });
+    if (over) lane.lines.forEach(({ ys, color }, index) => {
+      if (values[index].at < 0) return;
+      pen.fillStyle = tone("field");
+      pen.strokeStyle = color;
+      pen.beginPath(); pen.arc(x(spot), y(ys[values[index].at]), 3, 0, Math.PI * 2); pen.fill(); pen.stroke();
+    });
+
+    const level = narrow && roomy ? top + 9 * grown() : top + tall / 2;
+    pen.textAlign = "left";
+    pen.font = type(500);
+    pen.fillStyle = tone("soft");
+    pen.fillText(lane.name, narrow ? box.left + 4 : 11, level);
+    let edge = narrow ? box.left + box.wide : box.left - 46 * grown();
+    pen.textAlign = "right";
+    pen.font = type(400);
+    pen.fillStyle = tone("quiet");
+    pen.fillText(lane.unit, edge, level);
+    edge -= pen.measureText(lane.unit).width + (lane.unit === "°" ? 1 : 4);
+    pen.font = type(500, "data");
+    [...values].reverse().forEach(({ color, text }) => {
+      pen.fillStyle = color;
+      pen.fillText(text, edge, level);
+      edge -= pen.measureText("0").width * (values.length > 1 ? 4 : 6);
+    });
+  }
+
+  function drawMarks(x) {
+    const taken = [];
+    pen.font = type(500);
+    pen.textAlign = "center";
+    [...view.marks].sort((a, b) => b.rank - a.rank).forEach(({ at, text, color }) => {
+      if (at < view.from || at > reach() + 1e-6) return;
+      const line = Math.round(x(at)) + 0.5;
+      pen.strokeStyle = pen.fillStyle = color;
+      pen.lineWidth = 1;
+      pen.globalAlpha = 0.5;
+      pen.beginPath(); pen.moveTo(line, TOP - 3); pen.lineTo(line, box.bottom); pen.stroke();
+      pen.globalAlpha = 1;
+      const half = pen.measureText(text).width / 2;
+      const middle = Math.max(box.left + half, Math.min(box.left + box.wide - half, line));
+      if (taken.some((other) => Math.abs(other.middle - middle) < other.half + half + 8)) return;
+      taken.push({ middle, half });
+      pen.fillText(text, middle, 10);
+    });
+  }
+
+  function draw() {
+    const [width, height, ratio] = [canvas.clientWidth, canvas.clientHeight, devicePixelRatio || 1];
+    if (!view || width < 120 || height < 50) { box = null; return; }
+    const [wide, tall] = [Math.round(width * ratio), Math.round(height * ratio)];
+    if (canvas.width !== wide || canvas.height !== tall) Object.assign(canvas, { width: wide, height: tall });
+    pen.setTransform(ratio, 0, 0, ratio, 0, 0);
+    pen.clearRect(0, 0, width, height);
+    pen.textBaseline = "middle";
+    const narrow = width < NARROW * grown();
+    const left = (narrow ? 42 : 232) * grown();
+    box = { left, wide: width - left - 14, bottom: height - BOTTOM };
+    const x = (value) => left + ((value - view.from) / (view.to - view.from)) * box.wide;
+    const spot = over ? placeOf(over) : Math.min(view.head, view.now);
+    const each = (box.bottom - TOP) / view.lanes.length;
+    view.lanes.forEach((lane, index) => {
+      if (index) {
+        const line = Math.round(TOP + index * each) + 0.5;
+        pen.strokeStyle = tone("line");
+        pen.lineWidth = 1;
+        pen.beginPath(); pen.moveTo(0, line); pen.lineTo(width, line); pen.stroke();
+      }
+      drawLane(lane, TOP + index * each, each, x, narrow, spot);
+    });
+    drawMarks(x);
+
+    pen.font = type(400, "data", 11);
+    pen.textAlign = "center";
+    const middle = height - BOTTOM / 2;
+    const gap = Math.max(view.least || 0, niceStep(view.to - view.from, Math.max(2, box.wide / (84 * grown()))));
+    const said = over ? view.stamp(spot, true) : "";
+    const half = said ? pen.measureText(said).width / 2 + 6 : 0;
+    const saidAt = Math.max(left + half, Math.min(left + box.wide - half, x(spot)));
+    pen.fillStyle = tone("quiet");
+    for (let mark = Math.ceil(view.from / gap - 1e-6) * gap; mark <= view.to + 1e-6; mark += gap) {
+      const words = view.stamp(mark, false);
+      const at = Math.min(x(mark), left + box.wide + 8 - pen.measureText(words).width / 2);
+      if (!said || Math.abs(at - saidAt) > half + 18) pen.fillText(words, at, middle);
+    }
+    if (view.head >= view.from && view.head <= view.to) {
+      const head = x(view.head);
+      pen.strokeStyle = pen.fillStyle = tone("ink");
+      pen.lineWidth = 1.4;
+      pen.beginPath(); pen.moveTo(head, TOP - 4); pen.lineTo(head, box.bottom); pen.stroke();
+      pen.beginPath(); pen.moveTo(head - 5, TOP - 7); pen.lineTo(head + 5, TOP - 7); pen.lineTo(head, TOP); pen.fill();
+    }
+    if (said) {
+      pen.strokeStyle = faded("ink", 0.35);
+      pen.lineWidth = 1;
+      pen.beginPath(); pen.moveTo(x(spot), TOP); pen.lineTo(x(spot), box.bottom); pen.stroke();
+      pen.fillStyle = tone("ink");
+      pen.fillText(said, saidAt, middle);
+    }
+  }
+
+  return { show(next) { view = next; draw(); } };
+}

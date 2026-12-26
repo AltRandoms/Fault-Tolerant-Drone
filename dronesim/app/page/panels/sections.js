@@ -7,7 +7,7 @@ const ENTER = { duration: 300, easing: "cubic-bezier(0.16, 1, 0.3, 1)", fill: "b
 const EDGES = { right: "translateX(calc(100% + var(--rail)))", bottom: "translateY(100%)" };
 const [FROM_MENU, BETWEEN, PEEK] = [850, 700, 650];
 
-export function createSections({ menu, toolbar, switcher, thumb, pages, last }, { viewport, cover, enter, describe }) {
+export function createSections({ menu, toolbar, switcher, thumb, pages }, { viewport, cover, enter }) {
   const saved = recall(SAVED).open;
   let open = null;
   let peeked = PLACES.includes(saved) ? saved : "sandbox";
@@ -58,7 +58,6 @@ export function createSections({ menu, toolbar, switcher, thumb, pages, last }, 
     open = next;
     if (next === "menu") {
       peeked = from || peeked;
-      last.textContent = saved || from ? `Last open: ${describe(peeked)}` : "";
     } else {
       peeked = next;
       remember(SAVED, { open: next });

@@ -37,7 +37,7 @@
 <div class="middle" data-for="train" hidden>
 <div class="cluster" role="group" aria-label="Training">
 <button id="train-play" class="primary" data-icon="play"><span>Train</span></button>
-<button id="train-over" class="icon" data-icon="back" data-tip="Start over with a new run. This one stays in the runs folder" aria-label="Start over"></button>
+<button id="train-over" class="icon" data-icon="back" data-tip="Start a new run" aria-label="Start over"></button>
 </div>
 </div>
 <div class="ends">
@@ -63,8 +63,8 @@
 <section id="flight" data-from="bottom" aria-label="Flight">
 <div id="graph-handle" class="handle flat" role="separator" aria-orientation="horizontal" aria-label="Graph height" tabindex="0"></div>
 <div class="summary">
-<i id="lamp" class="lamp"></i><strong id="status" role="status"></strong><span id="note"></span>
-<label class="metric"><span>Graph</span><select id="metric"></select></label>
+<i id="lamp" class="lamp"></i><strong id="status" role="status"></strong>
+<div id="feed" class="feed"></div>
 <span id="clock"></span>
 <button id="graph-toggle" class="icon small turns" data-icon="down" data-tip="Show or hide the graph" aria-label="Graph"></button>
 </div>
@@ -89,21 +89,21 @@
 </main>
 <main id="train" class="section" aria-label="Train">
 <h1 class="unseen">Train</h1>
-<section class="readout" data-from="fade" aria-label="This run"><h2>This run</h2><dl id="train-card"></dl></section>
+<section class="readout" data-from="fade" aria-label="This run"><dl id="train-card"></dl></section>
 <section id="progress" data-from="bottom" aria-label="Progress">
 <div class="summary">
-<i id="train-lamp" class="lamp"></i><strong id="train-status" role="status"></strong><span id="train-note"></span>
-<span id="watching"></span><button id="newest" hidden>Show the newest</button>
+<i id="train-lamp" class="lamp"></i><strong id="train-status" role="status"></strong>
+<span id="watching"></span><button id="newest" hidden>Newest</button>
+<div id="train-feed" class="feed"></div>
 </div>
 <canvas id="train-graph" tabindex="0" role="slider" aria-label="Test flights to watch" aria-valuemin="0"></canvas>
 </section>
 <aside id="lesson" data-from="right" aria-label="Training">
 <div class="heading"><h2>Phases</h2></div>
 <div id="phases"></div>
-<div id="phase"></div>
 <div class="heading"><h2>Hardware</h2></div>
 <div id="train-hardware"></div>
-<div class="heading"><h2>Run settings</h2></div>
+<div class="heading"><h2>Run</h2></div>
 <div id="train-fields"></div>
 </aside>
 </main>
@@ -111,11 +111,10 @@
 <main id="home" class="section" aria-label="Main menu">
 <h1>Fault-tolerant drone</h1>
 <div id="choices">
-<button data-go="sandbox" data-icon="sandbox"><span><strong>Sandbox</strong><span>Fly one drone and change anything</span></span><kbd>1</kbd></button>
-<button data-go="train" data-icon="train"><span><strong>Train</strong><span>Teach a policy and watch it improve</span></span><kbd>2</kbd></button>
-<button data-icon="compare" aria-disabled="true"><span><strong>Compare</strong><span>Four pilots fly the same random world</span></span><small>In development</small></button>
+<button data-go="sandbox" data-icon="sandbox"><span><strong>Sandbox</strong></span><kbd>1</kbd></button>
+<button data-go="train" data-icon="train"><span><strong>Train</strong></span><kbd>2</kbd></button>
+<button data-icon="compare" aria-disabled="true"><span><strong>Compare</strong></span><small>In development</small></button>
 </div>
-<p id="last"></p>
 </main>
 <div id="menu" popover role="dialog" aria-label="Menu"></div>
 <template id="help-page">
@@ -155,6 +154,7 @@
 <dt><kbd>+</kbd><kbd>-</kbd></dt><dd>Zoom</dd>
 <dt><kbd>Home</kbd></dt><dd>Show the whole flight</dd>
 <dt><kbd>N</kbd></dt><dd>Failure spotter on or off</dd>
+<dt><kbd>T</kbd></dt><dd>Live or full graph</dd>
 <dt><kbd>S</kbd><kbd>G</kbd><kbd>L</kbd></dt><dd>Sidebar, graph, live data</dd>
 </dl>
 </template>
