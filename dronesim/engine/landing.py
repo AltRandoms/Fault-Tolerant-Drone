@@ -15,7 +15,9 @@ LIMITS = (MAX_DOWN_SPEED, MAX_SIDE_SPEED, MAX_TILT, MAX_TUMBLE, MAX_SPIN)
 def landing_problems(down_speed, side_speed=0.0, tilt=0.0, tumble=0.0, spin=0.0, slope=0.0, lean=0.0):
     measured = (down_speed, abs(side_speed), abs((tilt + 180) % 360 - 180), abs(tumble), abs(spin))
     problems = [problem for value, limit, problem in zip(measured, LIMITS, PROBLEMS) if not value <= limit]
-    return [TOO_STEEP if problem == TILTED and slope > MAX_TILT >= lean else problem for problem in problems]
+    if slope <= MAX_TILT:
+        return problems
+    return [problem for problem in problems if problem != TILTED or lean > MAX_TILT] + [TOO_STEEP]
 
 
 def describe_landing(*measured):
@@ -39,5 +41,8 @@ def touchdown(impact, normal=None):
     return torch.stack([down, side, tilt, tumble, spin[:, 0].abs() / (2 * math.pi)], dim=1)
 
 
-def landed_well(impact, normal=None):
-    return (touchdown(impact, normal) <= impact.new_tensor(LIMITS)).all(dim=1)
+def landed_well(impact, normal=None, slope=None):
+    well = (touchdown(impact, normal) <= impact.new_tensor(LIMITS)).all(dim=1)
+    if slope is None:
+        slope = impact.new_zeros(len(impact)) if normal is None else normal[:, 2].clamp(-1, 1).acos().rad2deg()
+    return well & (slope <= MAX_TILT)

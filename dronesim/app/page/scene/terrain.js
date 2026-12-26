@@ -3,7 +3,7 @@ const LEVEL = [0, 0, 0];
 export function createTerrain({ heights = [], gap = 1, reach = 0 } = {}) {
   const wide = Math.round((2 * reach) / gap) + 1;
   const flat = !heights.length;
-  const tall = heights.map((value) => value / 100);
+  const tall = heights.map((value) => value / 1000);
 
   function blend(x, y) {
     const [across, along] = [(x + reach) / gap, (y + reach) / gap];
@@ -16,16 +16,35 @@ export function createTerrain({ heights = [], gap = 1, reach = 0 } = {}) {
     return [low + (high - low) * up, ((b - a) * (1 - up) + (d - c) * up) / gap, (high - low) / gap];
   }
 
+  const at = (x, y) => tall[Math.min(wide - 1, Math.max(0, y)) * wide + Math.min(wide - 1, Math.max(0, x))];
+  const rise = (column, row) => [(at(column + 1, row) - at(column - 1, row)) / (2 * gap), (at(column, row + 1) - at(column, row - 1)) / (2 * gap)];
+
+  const sheer = (column, row) => {
+    const here = at(column, row);
+    const side = (x, y) => Math.max(Math.abs(at(column + x, row + y) - here), Math.abs(at(column - x, row - y) - here)) / gap;
+    return Math.hypot(side(1, 0), side(0, 1));
+  };
+
+  function steepness(x, y) {
+    const [across, along] = [(x + reach) / gap, (y + reach) / gap];
+    if (flat || !(across >= 0 && along >= 0 && across < wide - 1 && along < wide - 1)) return 0;
+    const [column, row] = [Math.floor(across), Math.floor(along)];
+    const [right, up] = [across - column, along - row];
+    const [a, b, c, d] = [sheer(column, row), sheer(column + 1, row), sheer(column, row + 1), sheer(column + 1, row + 1)];
+    const mixed = (a * (1 - right) + b * right) * (1 - up) + (c * (1 - right) + d * right) * up;
+    return (Math.atan(mixed) * 180) / Math.PI;
+  }
+
   function corner(column, row) {
-    const at = (x, y) => tall[Math.min(wide - 1, Math.max(0, y)) * wide + Math.min(wide - 1, Math.max(0, x))];
     return [
       column * gap - reach, row * gap - reach, at(column, row),
-      (at(column + 1, row) - at(column - 1, row)) / (2 * gap), (at(column, row + 1) - at(column, row - 1)) / (2 * gap), 0, 0,
+      ...rise(column, row), sheer(column, row), 0,
     ];
   }
 
   return {
     flat,
+    steepness,
     at: (x, y) => blend(x, y)[0],
     slope: (x, y) => blend(x, y).slice(1),
     numbers() {

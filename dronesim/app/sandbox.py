@@ -8,7 +8,7 @@ from dronesim.engine.drone import Drone, Failure, Start
 from dronesim.engine.landing import MAX_TILT, describe_landing, landing_problems, touchdown
 from dronesim.engine.quick_drone import axes_of, fly_quick
 from dronesim.engine.sensors import Sensors
-from dronesim.engine.terrain import GAP, REACH, Terrain
+from dronesim.engine.terrain import GAP, REACH, Piece, Terrain
 from dronesim.engine.typical_drone import (
     CLIMB_LOSS,
     PROPELLER_DRAG,
@@ -111,13 +111,13 @@ def spotted(rows, times):
 
 
 def ground_of(values):
-    kind = values["ground"]
-    return Terrain(kind, values["ground_height"], values["ground_size"], int(values["ground_seed"]))
+    pieces = tuple(Piece(*piece) for piece in values["ground_pieces"])
+    return Terrain(values["ground"], values["ground_height"], values["ground_size"], int(values["ground_seed"]), pieces)
 
 
 def describe_ground(values):
     ground = ground_of(cleaned(values))
-    heights = [] if ground.flat else [round(100 * height) for row in ground.rows for height in row]
+    heights = [] if ground.flat else [round(1000 * height) for row in ground.rows for height in row]
     return {"heights": heights, "gap": GAP, "reach": REACH, "steepest": MAX_TILT, "gentle": ground.gentle_share(MAX_TILT)}
 
 
@@ -238,7 +238,7 @@ def run(values):
     if flight.impact:
         normal = ground.normal_at(*flight.impact[:2])
         impact, facing = torch.tensor([flight.impact], dtype=torch.float64), torch.tensor([normal], dtype=torch.float64)
-        slope = math.degrees(math.acos(min(1.0, normal[2])))
+        slope = ground.steepness_at(*flight.impact[:2])
         measured = [*touchdown(impact, facing)[0].tolist(), slope, touchdown(impact)[0, 2].item()]
         result["normal"], result["slope"] = normal, slope
         result["impactSpeed"] = math.hypot(*flight.impact[3:6])

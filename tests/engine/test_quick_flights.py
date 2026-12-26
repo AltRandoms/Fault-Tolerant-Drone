@@ -71,7 +71,8 @@ def test_random_settings_always_give_a_usable_flight():
         settings = {}
         for item in SETTINGS:
             if hasattr(item, "limits"):
-                settings[item.key] = [[chance.uniform(*limit) for limit in item.limits] for _ in range(chance.randrange(5))]
+                kinds = getattr(item, "options", None)
+                settings[item.key] = [[*([chance.choice(kinds)] if kinds else []), *(chance.uniform(*limit) for limit in item.limits)] for _ in range(chance.randrange(5))]
                 continue
             options = getattr(item, "options", None) or (item.low, item.high, item.default, item.low + item.step * chance.randrange(round((item.high - item.low) / item.step)))
             settings[item.key] = chance.choice(options)

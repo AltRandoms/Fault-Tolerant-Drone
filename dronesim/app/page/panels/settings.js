@@ -1,6 +1,6 @@
 import { MOTOR_NAMES } from "/scene/drone.js";
 import { createFields, make } from "/panels/fields.js";
-import { ICONS, PICTURES } from "/panels/icons.js";
+import { ICONS, PICTURES, SHAPES } from "/panels/icons.js";
 import { createPicker } from "/panels/motors.js";
 
 export const MOTOR_KEYS = ["front_right", "front_left", "back_left", "back_right"];
@@ -19,7 +19,7 @@ export const GROUPS = {
   wear: { name: "Wear", icon: "wear", tone: "var(--tone-wear)" },
   look: { name: "Look", icon: "look", tone: "var(--tone-look)" },
 };
-export const groupOf = (kind) => ({ motor: "motors", area: "route" })[kind] || kind;
+export const groupOf = (kind) => ({ motor: "motors", area: "route", piece: "ground" })[kind] || kind;
 
 const SHEETS = {
   drone: [["Start", ["start", "lean_side", "lean_forward", "spin"]], ["Body", ["mass", "size", "front", "air"]]],
@@ -28,7 +28,7 @@ const SHEETS = {
     ["Flying", ["tiles", ...ON_SCREEN.map((motor) => MOTOR_KEYS[motor]), "notice", "duration"]],
     ["Sensors and delay", ["control_delay", "sensor_error"]],
   ],
-  ground: [["Terrain", ["ground_tiles", "ground_height", "ground_size", "ground_seed", "ground_note"]]],
+  ground: [["Terrain", ["ground_tiles", "ground_height", "ground_size", "ground_seed", "ground_note"]], ["Added by hand", ["pieces"]]],
   wind: [["Wind", ["wind", "wind_way", "gustiness", "wind_seed"]], ["Sudden gust", ["sudden", "sudden_time"]]],
   wear: [["Wear", ["wear_speed", "quits", "luck"]], ["Wear at the start", WEARS]],
   route: [["Route", ["areas"]]],
@@ -39,7 +39,7 @@ const SHORT = {
   facing: "Faces", lean_side: "Lean sideways", lean_forward: "Lean forward", spin: "Spin", size: "Size", front: "Front weight",
   wind: "Speed, 10 m up", wind_way: "Blows toward", sudden: "Extra speed", sudden_time: "Starts at", gustiness: "Natural gusts",
   wind_seed: "Gust pattern", air: "Air resistance", airflow: "Airflow effects", wear_speed: "Wear speed", lift: "Strength, each", told: "If a motor breaks", notice: "Time to notice", goal: "Goal",
-  ground: "Shape", ground_height: "Height range", ground_size: "Hill spacing", ground_seed: "Seed",
+  ground: "Shape", ground_height: "Height range", ground_size: "Spacing", ground_seed: "Seed",
   duration: "Flight length", mode: "Control",
   ...Object.fromEntries(MOTOR_KEYS.flatMap((key, motor) => [[`${key}_wear`, MOTOR_NAMES[motor]], [`${key}_time`, MOTOR_NAMES[motor]], [key, `${MOTOR_NAMES[motor]} power`]])),
 };
@@ -47,11 +47,11 @@ const TILES = {
   mode: { Autopilot: ["Autopilot", "Flies itself"], "Fixed power": ["Manual", "You set each motor's power, and nothing corrects it"] },
   goal: { "Stay in the air": ["Stay up", "Fly the route, then hold the last place"], Land: ["Land", "Fly the route, then land"] },
   facing: { "Where it flies": ["Route", "The front turns toward the next area"], "Straight ahead": ["Forward", "The front always points forward"] },
-  ground: { Flat: ["Flat", "Level ground everywhere"], Hills: ["Hills", "Wide, round hills"], Ridges: ["Ridges", "Long crests with valleys between them"], Rough: ["Rough", "Hills covered in smaller bumps"] },
+  ground: { Flat: ["Flat", "Level ground everywhere"], Hills: ["Hills", "Wide, round hills"], Ridges: ["Ridges", "Long crests with valleys between them"], Rough: ["Rough", "Hills covered in smaller bumps"], Cliffs: ["Cliffs", "Level steps with sheer sides"], Mixed: ["Mixed", "Flat ground, hills, ridges, rough ground and cliffs together"] },
   told: { "Not told": ["Unaware", "The autopilot doesn't know a motor broke"], "Told which motor": ["Told", "The recovery autopilot takes over"] },
 };
 const HELP = {
-  ground_height: "From the lowest to the highest point of the arena", ground_size: "About how far apart the hills are", ground_seed: "The same number always gives the same terrain",
+  ground_height: "From the lowest to the highest point of the arena", ground_size: "About how far apart the hills or steps are", ground_seed: "The same number always gives the same terrain",
   size: "Motor to opposite motor", facing: "Which way the front points", lean_side: "Right is positive", lean_forward: "Forward is positive", spin: "Counterclockwise is positive", wind_way: "0° is forward, 90° is right",
   wear_speed: "Counts until a motor fails", front: "50% is balanced", told: "Told: the recovery autopilot takes over",
 };
@@ -139,7 +139,7 @@ export function createPanels({ items, title, search, fields, groups, details }, 
       });
       return make("div", {}, picker.element, live(make("div", { className: "actions" }, repair, destroy)));
     },
-    ground_tiles: () => make("div", { className: "tile-grid" }, tiles("ground")),
+    ground_tiles: () => make("div", { className: "tile-grid lands" }, tiles("ground")),
     ground_note: () => {
       const words = make("p", { className: "message steep" });
       const share = make("span", {});
@@ -147,10 +147,20 @@ export function createPanels({ items, title, search, fields, groups, details }, 
       words.append(share, make("br", {}), make("i", { ariaHidden: true }), "Striped slopes are too steep.");
       const again = make("div", { className: "actions" }, make("button", { textContent: "New terrain", onclick: () => app.set({ ground_seed: Math.floor(Math.random() * (settings.ground_seed.high + 1)) }) }));
       kit.watch(() => {
-        again.hidden = words.hidden = values().ground === "Flat";
+        [again.hidden, words.hidden] = [values().ground === "Flat", values().ground === "Flat" && !values().ground_pieces.length];
         share.textContent = `${Math.round(app.gentle * 100)}% of the arena is gentle enough to land on. `;
       });
       return make("div", {}, again, words);
+    },
+    pieces: () => {
+      const words = make("p", { className: "message" });
+      const [add, clear] = [make("button", { textContent: "Add shapes", onclick: () => app.setTool("ground") }), make("button", { textContent: "Remove all", onclick: () => app.set({ ground_pieces: [] }) })];
+      kit.watch(() => {
+        const { length } = values().ground_pieces;
+        words.textContent = length ? `${length} of ${settings.ground_pieces.most} shapes. They sit on top of the terrain above.` : "Place hills, ridges, cliffs and flat spots yourself.";
+        [add.disabled, clear.disabled] = [length >= settings.ground_pieces.most, !length];
+      });
+      return make("div", {}, words, make("div", { className: "actions" }, add, clear));
     },
     accent: () => {
       const swatches = Object.entries(app.accents).map(([name, color]) => {
@@ -194,10 +204,49 @@ export function createPanels({ items, title, search, fields, groups, details }, 
         const { box, input } = number({ ...limits[3], unit: "m", get: () => get()[3], set: (radius, dragging) => change([...get().slice(0, 3), radius], dragging) });
         return row("Radius", box, { target: input, help: "The drone moves on once it is inside, within 1 m of the height" });
       },
+      () => {
+        const words = make("p", { className: "message warned" });
+        const steep = make("div", {}, words, make("div", { className: "actions" }, make("button", { textContent: "Flatten the ground below", onclick: () => app.flattenBelow(get()) })));
+        kit.watch(() => {
+          const slope = app.steepBelow(get());
+          steep.hidden = slope <= app.steepest;
+          words.textContent = `The ground below is ${slope.toFixed(0)}° steep. The drone can only land on ${app.steepest.toFixed(0)}° or less.`;
+        });
+        return steep;
+      },
       () => make("div", { className: "actions" },
         make("button", { textContent: "Earlier", disabled: index === 0, onclick: () => app.reorderArea(index, index - 1) }),
         make("button", { textContent: "Later", disabled: index >= values().route.length - 1, onclick: () => app.reorderArea(index, index + 1) }),
         make("button", { textContent: "Delete area", onclick: () => app.removeArea(index) })),
+    ]]];
+  }
+
+  function pieceSheet(index) {
+    const [sides, forwards, sizes, heights] = settings.ground_pieces.limits.map(([low, high]) => ({ low, high, step: 0.1 }));
+    const get = () => values().ground_pieces[index] || ["Hill", 0, 0, 6, 3, 0];
+    const change = (at, value, dragging) => app.changePiece(index, get().map((old, place) => (place === at ? value : old)), dragging);
+    const field = (name, at, limits, help) => {
+      const { box, input } = number({ ...limits, get: () => get()[at], set: (value, dragging) => change(at, value, dragging) });
+      return row(name, box, { target: input, help });
+    };
+    const kind = get()[0];
+    const directed = ["Ridge", "Cliff"].includes(kind);
+    const shapes = make("div", { className: "tiles" }, make("span", { className: "label", textContent: "Shape" }), ...settings.ground_pieces.options.map((option) => {
+      const button = make("button", { className: "tile", type: "button", innerHTML: SHAPES[option], onclick: () => change(0, option, false) }, make("span", { textContent: option }));
+      button.setAttribute("aria-pressed", kind === option);
+      return button;
+    }));
+    shapes.setAttribute("role", "group");
+    shapes.setAttribute("aria-label", "Shape");
+    return [["Shape", [
+      () => make("div", { className: "tile-grid lands" }, shapes),
+      () => row("Location", make("div", { className: "vector two" }, ...[[1, sides], [2, forwards]].map(([at, limits], axis) => number({ ...limits, axis: AXES[axis][1], name: `Location ${AXES[axis][0].toLowerCase()}, meters`, get: () => get()[at], set: (value, dragging) => change(at, value, dragging) }).box)), { help: "Side and forward, in meters" }),
+      () => field(kind === "Ridge" ? "Half length" : "Radius", 3, { ...sizes, unit: "m" }, "From its middle to its edge"),
+      ...(kind === "Flat" ? [] : [() => field(kind === "Dip" ? "Depth" : "Height", 4, { ...heights, unit: "m" }, "Compared with the ground around it")]),
+      ...(directed ? [() => field("Direction", 5, { low: 0, high: 355, step: 5, unit: "°", wraps: true }, kind === "Cliff" ? "The way the sheer side faces. 0° is forward, 90° is right" : "The way the crest runs. 0° is forward, 90° is right")] : []),
+      () => make("div", { className: "actions" },
+        make("button", { textContent: "Copy", onclick: () => app.copyPiece(index) }),
+        make("button", { textContent: "Delete shape", onclick: () => app.removePiece(index) })),
     ]]];
   }
 
@@ -209,7 +258,7 @@ export function createPanels({ items, title, search, fields, groups, details }, 
 
   function found(query) {
     const words = query.toLowerCase().split(/\s+/);
-    const hits = Object.values(settings).filter((item) => item.type !== "areas" && words.every((word) => `${item.label} ${SHORT[item.key] || ""} ${item.group} ${Object.values(TILES[item.key] || {}).flat().join(" ")}`.toLowerCase().includes(word)));
+    const hits = Object.values(settings).filter((item) => ["slider", "choice"].includes(item.type) && words.every((word) => `${item.label} ${SHORT[item.key] || ""} ${item.group} ${Object.values(TILES[item.key] || {}).flat().join(" ")}`.toLowerCase().includes(word)));
     const groups = new Map();
     hits.forEach((item) => groups.set(item.group, [...(groups.get(item.group) || []), () => (TILES[item.key] ? make("div", { className: "tile-grid" }, tiles(item.key)) : setting(item.key, naming(item)))]));
     return [...groups];
@@ -246,7 +295,7 @@ export function createPanels({ items, title, search, fields, groups, details }, 
       ...entry("motors", "Motors", { kind: "motors" }, broken ? `${broken} of 4 break` : "All work", ON_SCREEN.flatMap((motor) => entry("motors", MOTOR_NAMES[motor], { kind: "motor", index: motor }, state(motor)))),
       ...entry("pilot", "Pilot", { kind: "pilot" }, now.mode === "Fixed power" ? "Manual" : now.told === "Told which motor" ? "Recovery autopilot" : "Autopilot"),
       ...entry("route", "Route", { kind: "route" }, now.route.length ? `${now.route.length} area${now.route.length > 1 ? "s" : ""}` : "Hold place", now.route.flatMap((area, at) => entry("route", `Area ${at + 1}`, { kind: "area", index: at }, `${area[2]} m high`))),
-      ...entry("ground", "Terrain", { kind: "ground" }, now.ground === "Flat" ? "Flat" : `${now.ground}, ${now.ground_height} m`),
+      ...entry("ground", "Terrain", { kind: "ground" }, now.ground === "Flat" ? (now.ground_pieces.length ? "By hand" : "Flat") : `${now.ground}, ${now.ground_height} m`, now.ground_pieces.flatMap((piece, at) => entry("ground", piece[0], { kind: "piece", index: at }, `${at + 1}`))),
       ...entry("wind", "Wind", { kind: "wind" }, now.wind || now.sudden ? `${now.wind} m/s${now.sudden ? " and a gust" : ""}` : "Off"),
       ...entry("wear", "Wear", { kind: "wear" }, now.wear_speed ? `${now.wear_speed} h/s` : "Off"),
       ...entry("look", "Look", { kind: "look" }, app.look.accent),
@@ -268,7 +317,7 @@ export function createPanels({ items, title, search, fields, groups, details }, 
   function marks() {
     const now = values();
     const broken = MOTOR_KEYS.some((key) => now[`${key}_state`] === "Breaks");
-    const active = { ground: now.ground !== "Flat", wind: now.wind || now.sudden, wear: now.wear_speed, motors: broken, route: now.route.length };
+    const active = { ground: now.ground !== "Flat" || now.ground_pieces.length, wind: now.wind || now.sudden, wear: now.wear_speed, motors: broken, route: now.route.length };
     [...groups.children].forEach((button) => {
       const { group } = button.dataset;
       button.setAttribute("aria-pressed", app.sideOpen() && groupOf(app.selected.kind) === group);
@@ -279,16 +328,16 @@ export function createPanels({ items, title, search, fields, groups, details }, 
   function refresh() {
     const { kind, index } = app.selected;
     const query = search.value.trim();
-    const key = JSON.stringify([kind, index, query, ["area", "route"].includes(kind) && [values().route.length, values().mode]]);
+    const key = JSON.stringify([kind, index, query, ["area", "route"].includes(kind) && [values().route.length, values().mode], kind === "piece" && values().ground_pieces[index]?.[0]]);
     outline();
     if (key !== shown) {
       shown = key;
       kit.clear();
-      const names = { motor: `${MOTOR_NAMES[index]} motor`, area: `Area ${index + 1}` };
+      const names = { motor: `${MOTOR_NAMES[index]} motor`, area: `Area ${index + 1}`, piece: values().ground_pieces[index]?.[0] };
       const { name: groupName, icon, tone } = GROUPS[groupOf(kind)];
       details.style.setProperty("--tone", tone);
       title.replaceChildren(make("span", { className: "glyph", innerHTML: ICONS[kind === "area" ? "area" : icon] }), query ? "Results" : names[kind] || groupName);
-      const sheet = query ? found(query) : kind === "motor" ? motorSheet(index) : kind === "area" ? areaSheet(index) : SHEETS[kind];
+      const sheet = query ? found(query) : kind === "motor" ? motorSheet(index) : kind === "area" ? areaSheet(index) : kind === "piece" ? pieceSheet(index) : SHEETS[kind];
       const sections = sheet.map(([name, rows]) => {
         const cells = rows.map((entry) => (typeof entry === "function" ? entry() : special[entry] ? special[entry]() : setting(entry)));
         if (!query && sheet.length === 1) return make("div", { className: "plain" }, ...cells);

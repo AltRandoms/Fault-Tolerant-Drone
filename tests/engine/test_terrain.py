@@ -1,5 +1,6 @@
 import math
 
+import numpy as np
 import pytest
 import torch
 
@@ -8,7 +9,7 @@ from dronesim.app.settings import PRESETS
 from dronesim.engine.drone import Failure, Start, fly
 from dronesim.engine.landing import describe_landing, landed_well, landing_problems, touchdown
 from dronesim.engine.quick_drone import fly_quick
-from dronesim.engine.terrain import ARENA, FLAT, KINDS, REACH, Terrain, TerrainField
+from dronesim.engine.terrain import ARENA, FLAT, GAP, KINDS, PIECES, REACH, Piece, Terrain, TerrainField, slope_grids
 from dronesim.engine.wind import Wind
 from dronesim.spotter.flights import TYPICAL
 
@@ -41,10 +42,9 @@ def test_a_seed_always_makes_the_same_ground_and_another_seed_does_not(ground):
 
 @places
 def test_the_normal_matches_the_slope(ground):
-    for x, y in ((3.13, -7.41), (-12.2, 0.6), (18.9, 18.9)):
-        small = 1e-6
-        slope_x = (ground.height_at(x + small, y) - ground.height_at(x - small, y)) / (2 * small)
-        slope_y = (ground.height_at(x, y + small) - ground.height_at(x, y - small)) / (2 * small)
+    for x, y in ((3, -7.5), (-12, 0.5), (18.5, 18.5)):
+        slope_x = (ground.height_at(x + GAP, y) - ground.height_at(x - GAP, y)) / (2 * GAP)
+        slope_y = (ground.height_at(x, y + GAP) - ground.height_at(x, y - GAP)) / (2 * GAP)
         nx, ny, nz = ground.normal_at(x, y)
         assert math.hypot(nx, ny, nz) == pytest.approx(1)
         assert (-nx / nz, -ny / nz) == pytest.approx((slope_x, slope_y), abs=1e-5)
@@ -92,7 +92,64 @@ def test_landing_is_judged_against_the_slope():
 def test_the_ground_is_only_blamed_when_it_is_too_steep():
     assert landing_problems(0.5, 0, 30, 0, 0, 30) == ["ground too steep"]
     assert landing_problems(0.5, 0, 30, 0, 0, 5) == ["tilted too far"]
-    assert landing_problems(0.5, 0, 160, 0, 0, 25, 180) == ["tilted too far"]
+    assert landing_problems(0.5, 0, 160, 0, 0, 25, 180) == ["tilted too far", "ground too steep"]
+
+
+def test_no_drone_lands_on_a_striped_slope():
+    assert landing_problems(0.5, 0, 0, 0, 0, 25, 25) == ["ground too steep"]
+    slope = math.radians(25)
+    leaning = torch.zeros(1, 13, dtype=torch.float64)
+    leaning[0, 5], leaning[0, 6], leaning[0, 8] = -0.6, math.cos(slope / 2), math.sin(slope / 2)
+    normal = torch.tensor([[math.sin(slope), 0, math.cos(slope)]], dtype=torch.float64)
+    assert touchdown(leaning, normal)[0, 2].item() == pytest.approx(0, abs=1e-5)
+    assert not landed_well(leaning, normal).item()
+
+
+@pytest.mark.parametrize("size, height", [(1.5, 8), (2, 4), (3, 3)])
+def test_a_sharp_crest_is_not_a_landing_place(size, height):
+    result = run({"ground_pieces": [["Ridge", 0, 0, size, height, 0]], "goal": "Land", "route": [[0, 0, 4, 1]], "height": 4})
+    assert "ground too steep" in result["problems"]
+
+
+@pytest.mark.parametrize("size", [1.5, 3, 6, 15])
+def test_a_cliff_reaches_its_height_and_faces_its_direction(size):
+    ground = Terrain("Flat", pieces=(Piece("Cliff", 0, 0, size, 4, 90),))
+    assert max(ground.height_at(-x / 4, 0) for x in range(4 * 15)) == pytest.approx(4, abs=0.5)
+    assert ground.height_at(1, 0) == pytest.approx(0, abs=0.01)
+
+
+def test_mixed_ground_always_has_flat_and_steep_parts():
+    for seed in range(30):
+        right, up = slope_grids(Terrain("Mixed", 5, 16, seed))
+        steep = np.degrees(np.arctan(np.hypot(right, up)))[24:-24, 24:-24]
+        assert (steep < 5).mean() > 0.12 and (steep > 20).mean() > 0.02
+
+
+@pytest.mark.parametrize("kind", PIECES)
+def test_a_piece_changes_only_the_ground_around_it(kind):
+    before, piece = Terrain("Hills", 4, 16, 3), Piece(kind, 4, -3, 6, 3, 40)
+    after = Terrain("Hills", 4, 16, 3, (piece,))
+    changes = {spot: after.height_at(*spot) - before.height_at(*spot) for spot in EVERYWHERE}
+    assert any(abs(change) > 0.1 for change in changes.values())
+    assert all(abs(change) < 1e-9 for (x, y), change in changes.items() if math.hypot(x - 4, y + 3) > 6 * math.sqrt(2) + GAP)
+    middle = {"Hill": 3, "Plateau": 3, "Dip": -3, "Flat": 0, "Ridge": 3}.get(kind)
+    if middle is not None:
+        assert after.height_at(4, -3) - before.height_at(4, -3) == pytest.approx(middle, abs=0.05)
+
+
+def test_a_flat_spot_makes_a_steep_slope_landable():
+    steep = Terrain("Hills", 8, 12, 5)
+    x, y = min(EVERYWHERE, key=lambda spot: steep.normal_at(*spot)[2])
+    level = Terrain("Hills", 8, 12, 5, (Piece("Flat", x, y, 5),))
+    assert steep.normal_at(x, y)[2] < math.cos(math.radians(20)) < 0.9999 < level.normal_at(x, y)[2]
+
+
+@pytest.mark.parametrize("wrong", [["Moon", 0, 0, 5, 3, 0], ["Hill", 0, 0, 5, 3], ["Hill", 0, 0, 5, math.nan, 0], "Hill", [["Hill"], 0, 0, 5, 3, 0]])
+def test_impossible_pieces_are_refused(wrong):
+    with pytest.raises(ValueError):
+        run({"ground_pieces": [wrong]})
+    with pytest.raises(ValueError):
+        run({"ground_pieces": [["Hill", 0, 0, 5, 3, 0]] * 25})
     assert describe_landing(0.5, 0, 15, 0, 0, 15) == "Controlled landing"
 
 
@@ -140,6 +197,6 @@ def test_the_page_gets_the_same_ground_as_the_physics():
     assert len(sent["heights"]) == wide**2
     x, y = 5.0, -7.5
     index = round((y + sent["reach"]) / sent["gap"]) * wide + round((x + sent["reach"]) / sent["gap"])
-    assert sent["heights"][index] / 100 == pytest.approx(ground.height_at(x, y), abs=0.006)
+    assert sent["heights"][index] / 1000 == pytest.approx(ground.height_at(x, y), abs=0.0006)
     assert 0 < sent["gentle"] < 1 and ARENA == 20
     assert describe_ground({}) == {**describe_ground({}), "heights": [], "gentle": 1}

@@ -96,7 +96,7 @@ export function createTrain({ page, primary, over, phases, about, machine, field
     machine.replaceChildren(
       machineKit.row("Runs on", picker, { target: picker, help: "A graphics card is faster with many drones" }),
       field("Memory limit", "memory", { low: least, high: most, step: 0.5, unit: "GB" }, fallback, hardware.device === "processor" ? "Auto set stays under this" : "Training can't use more than this"),
-      field("CPU threads", "cores", { low: 1, high: cores, step: 1 }, usual.cores, "Matters most when training on the processor. All of them is often slower than half"),
+      field("Processor threads", "cores", { low: 1, high: cores, step: 1 }, usual.cores, "Matters most when training on the processor. All of them is often slower than half"),
       make("div", { className: "actions" }, auto),
       make("p", { className: "message", id: "fit-note", role: "status" }),
     );
@@ -107,6 +107,8 @@ export function createTrain({ page, primary, over, phases, about, machine, field
     if (measuring()) return answer.done ? `Testing the speed, ${answer.done} of ${answer.of} done.` : "Getting ready to test the speed.";
     if (answer?.status === "failed") return answer.problem;
     if (fitted) return `Set for the ${deviceOf(fitted.device).name}. A full run takes about ${spell(fitted.seconds)} and ${fitted.memory.toFixed(1)} GB.`;
+    const card = facts.hardware.devices.find((item) => item.device !== "processor");
+    if (card && hardware.device === "processor") return `This computer also has the ${card.name}, which is usually faster. Auto set only tests the one chosen above.`;
     return "Tests this hardware, then sets the drones, rounds and tests that should finish soonest.";
   }
 

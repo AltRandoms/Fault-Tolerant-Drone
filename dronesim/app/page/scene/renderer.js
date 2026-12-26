@@ -63,21 +63,21 @@ ${PAINT}
 void main() { shown = vec4(hazy(painted(spot), length(spot - eye.xy)), 1.0); }`];
 
 const TERRAIN = [`${HEAD}
-layout(location=0) in vec3 place; layout(location=1) in vec3 slope; uniform mat4 camera; uniform float tall; out vec3 spot; out vec2 rise;
-void main() { spot = vec3(place.xy, place.z * tall); rise = slope.xy * tall; gl_Position = camera * vec4(spot, 1.0); }`, `${HEAD}
-in vec3 spot; in vec2 rise; uniform vec3 eye; uniform float steepest; out vec4 shown;
+layout(location=0) in vec3 place; layout(location=1) in vec3 slope; uniform mat4 camera; uniform float tall; out vec3 spot; out vec3 rise;
+void main() { spot = vec3(place.xy, place.z * tall); rise = slope * tall; gl_Position = camera * vec4(spot, 1.0); }`, `${HEAD}
+in vec3 spot; in vec3 rise; uniform vec3 eye; uniform float steepest; out vec4 shown;
 ${PAINT}
 void main() {
   vec3 sun = normalize(vec3(0.75, -0.55, 0.8));
-  float light = dot(normalize(vec3(-rise, 1.0)), sun) / sun.z;
+  float light = dot(normalize(vec3(-rise.xy, 1.0)), sun) / sun.z;
   vec3 color = painted(spot.xy) + vec3(0.013, 0.015, 0.017) * spot.z;
   color *= clamp(1.0 + 1.3 * (light - 1.0), 0.42, 2.4);
-  float slope = length(rise), soft = max(fwidth(slope), 1e-4), apart = (spot.x + spot.y) / 0.8, blur = max(fwidth(apart), 1e-4);
+  float slope = rise.z, soft = max(fwidth(slope), 1e-4), apart = (spot.x + spot.y) / 0.8, blur = max(fwidth(apart), 1e-4);
   float steep = smoothstep(steepest - soft, steepest + soft, slope);
   float stripe = (1.0 - smoothstep(1.0, 2.0, abs(fract(apart) - 0.5) / blur)) * clamp(1.4 - 3.0 * blur, 0.0, 1.0);
   float rim = 1.0 - smoothstep(0.2, 1.2, abs(slope - steepest) / soft);
   color = mix(color, vec3(0.27, 0.13, 0.12), 0.4 * steep);
-  color = mix(color, vec3(0.72, 0.36, 0.31), max(stripe * steep * 0.32, rim * 0.6));
+  color = mix(color, vec3(0.72, 0.36, 0.31), max(stripe * steep * 0.32, rim * 0.34));
   shown = vec4(hazy(color, length(spot.xy - eye.xy)), 1.0);
 }`];
 

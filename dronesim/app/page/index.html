@@ -26,6 +26,7 @@
 <div class="cluster" role="group" aria-label="Tools">
 <button id="tool-select" data-icon="select" data-tip="Select and move" data-keys="1"><span>Select</span></button>
 <button id="tool-area" data-icon="area" data-tip="Click or drag in the scene to add an area" data-keys="2"><span>Add area</span></button>
+<button id="tool-ground" data-icon="ground" data-tip="Add hills, ridges, cliffs and more" data-keys="3" aria-label="Shape terrain"><span>Shape terrain</span></button>
 </div>
 <div class="cluster" role="group" aria-label="Flight">
 <button id="play" class="primary" data-icon="play" data-tip="Play or pause" data-keys="Space"><span id="play-word">Play</span></button>
@@ -58,6 +59,7 @@
 <p id="alert" class="unseen" role="status"></p>
 <div id="data" data-from="fade"></div>
 <p id="hint" data-from="fade"></p>
+<div id="brushes" class="cluster" role="group" aria-label="Terrain shapes" hidden></div>
 <section id="flight" data-from="bottom" aria-label="Flight">
 <div id="graph-handle" class="handle flat" role="separator" aria-orientation="horizontal" aria-label="Graph height" tabindex="0"></div>
 <div class="summary">
@@ -143,8 +145,8 @@
 <dt><kbd>[</kbd><kbd>]</kbd></dt><dd>Play slower or faster</dd>
 <dt><kbd>B</kbd></dt><dd>Break or repair this motor</dd>
 <dt><kbd>7</kbd><kbd>9</kbd><kbd>1</kbd><kbd>3</kbd></dt><dd>Number pad: break or repair a corner</dd>
-<dt><kbd>1</kbd><kbd>2</kbd></dt><dd>Select, Add area</dd>
-<dt><kbd>Delete</kbd></dt><dd>Remove the selected area</dd>
+<dt><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></dt><dd>Select, Add area, Shape terrain</dd>
+<dt><kbd>Delete</kbd></dt><dd>Remove the selected area or terrain shape</dd>
 <dt><kbd>Ctrl</kbd><kbd>Z</kbd></dt><dd>Undo</dd>
 <dt><kbd>Ctrl</kbd><kbd>Y</kbd></dt><dd>Redo</dd>
 <dt><kbd>?</kbd></dt><dd>Show this list</dd>

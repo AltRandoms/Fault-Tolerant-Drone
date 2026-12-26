@@ -1,7 +1,7 @@
 import math
 from dataclasses import dataclass
 
-from dronesim.engine.terrain import KINDS
+from dronesim.engine.terrain import KINDS, PIECES
 from dronesim.engine.typical_drone import FRONT_SHARE, MASS, MOTOR_DELAY, MOTOR_LIFT, SIZE
 
 
@@ -79,6 +79,39 @@ class Areas:
         return {**vars(self), "type": "areas"}
 
 
+@dataclass(frozen=True)
+class Pieces:
+    key: str
+    label: str
+    options: tuple
+    limits: tuple
+    most: int
+    default: tuple = ()
+    group: str = "Terrain"
+    only_when: tuple = ()
+    only_above_zero: tuple = ()
+    not_when: tuple = ()
+
+    def clean(self, value):
+        if not isinstance(value, (list, tuple)) or len(value) > self.most:
+            raise ValueError(f"{self.label} must be a list of up to {self.most} shapes")
+        return [self.clean_piece(piece) for piece in value]
+
+    def clean_piece(self, piece):
+        if not isinstance(piece, (list, tuple)) or len(piece) != 1 + len(self.limits):
+            raise ValueError(f"Each shape needs a kind and {len(self.limits)} numbers")
+        kind, numbers = piece[0], [float(number) for number in piece[1:]]
+        if kind not in self.options:
+            raise ValueError(f"There is no shape called {kind}")
+        if not all(map(math.isfinite, numbers)):
+            raise ValueError("Each shape needs real numbers")
+        numbers[-1] %= 360
+        return [kind, *(min(high, max(low, number)) for number, (low, high) in zip(numbers, self.limits))]
+
+    def describe(self):
+        return {**vars(self), "type": "pieces"}
+
+
 MOTORS = ("front_right", "front_left", "back_left", "back_right")
 MOTOR_NAMES = tuple(name.replace("_", " ").capitalize() for name in MOTORS)
 
@@ -139,6 +172,7 @@ SETTINGS = (
     Slider("ground_height", "Height range", 0.5, 8, 0.5, 4, "m", "Terrain", not_when=FLAT),
     Slider("ground_size", "Hill spacing", 6, 30, 1, 16, "m", "Terrain", not_when=FLAT),
     Slider("ground_seed", "Terrain seed", 0, 9999, 1, 1, "", "Terrain", not_when=FLAT),
+    Pieces("ground_pieces", "Added shapes", PIECES, ((-20, 20), (-20, 20), (1.5, 15), (0.5, 8), (0, 355)), 24),
     Slider("wear_speed", "Wear speed, until a motor fails", 0, 50, 1, 0, "hours per second", "Wear"),
     *(
         Slider(f"{motor}_wear", f"{name} wear at the start", 0, 95, 1, 0, "%", "Wear")
@@ -177,6 +211,7 @@ PRESETS = {
     },
     "Land on two motors": {**OPPOSITE, **TOLD_PILOT, "goal": "Land", "route": [[10, 8, 14, 2]]},
     "Land on hills": {"goal": "Land", "ground": "Hills", "ground_seed": 4, "route": [[8, 8, 8, 2]]},
+    "Mixed landscape": {"ground": "Mixed", "ground_height": 5, "ground_seed": 3, "route": LOOP},
     "Calm day": {"wind": 1.5},
     "Windy day": {"wind": 8},
     "Sudden gust": {"wind": 3, "sudden": 12},

@@ -1,8 +1,8 @@
 import { airOf, between, eventsOf, frameOf, pathOf, settledAxes, snappedAt, spotAt } from "/flight.js";
 import { createData } from "/panels/data.js";
 import { make } from "/panels/fields.js";
-import { ICONS } from "/panels/icons.js";
-import { calm, createLayout, recall, remember, startTooltips } from "/panels/layout.js";
+import { ICONS, SHAPES } from "/panels/icons.js";
+import { calm, createLayout, recall, remember, shape, startTooltips } from "/panels/layout.js";
 import { createMenu } from "/panels/menu.js";
 import { MOTOR_KEYS, createPanels, groupOf } from "/panels/settings.js";
 import { hexColor } from "/scene/renderer.js";
@@ -18,6 +18,8 @@ const TOUCH = matchMedia("(pointer: coarse)").matches;
 const HINTED = "drone-hinted";
 const SAVED = "drone-sandbox";
 const GROUND = ["ground", "ground_height", "ground_size", "ground_seed"];
+const BRUSHES = { Hill: { size: 9, height: 2 }, Dip: { size: 9, height: 2 }, Ridge: { size: 9, height: 3 }, Cliff: { size: 9, height: 3 }, Plateau: { size: 6, height: 3 }, Flat: { size: 4, height: 1 } };
+const TOOLS = ["select", "area", "ground"];
 const COMFORT = "drone-comfort";
 const element = (id) => document.getElementById(id);
 
@@ -44,6 +46,8 @@ let waitingLong = false;
 let hinted = recall(HINTED).done === true;
 let drift = [0, 0, 0];
 let land = "";
+let flownOver = "";
+let shaping = null;
 let hiddenEdges = { right: 0, bottom: 0 };
 const comfort = { calm: false, strong: false, large: false };
 const effects = { wind: true, path: true, blur: true, pieces: true };
@@ -58,6 +62,8 @@ const app = {
   accents: ACCENTS,
   views: VIEWS,
   gentle: 1,
+  steepest: 20,
+  brush: "Hill",
   moving: (where) => (where === "train" ? train.moving() : where !== "sandbox" && !calm()),
   poses(where, now) {
     if (where === "train") return train.poses(now);
@@ -114,9 +120,15 @@ const app = {
   },
   stop: () => moveTo(0),
   setTool(tool) {
-    if (tool === "area" && app.locked()) { app.blocked(); return; }
+    if (tool !== "select" && app.locked()) { app.blocked(); return; }
+    viewport.letGo();
     app.tool = tool;
-    ["select", "area"].forEach((name) => element(`tool-${name}`).setAttribute("aria-pressed", name === tool));
+    TOOLS.forEach((name) => element(`tool-${name}`).setAttribute("aria-pressed", name === tool));
+    element("brushes").hidden = tool !== "ground";
+    document.body.classList.toggle("shaping", tool === "ground");
+    if (tool === "ground" && !["ground", "piece"].includes(app.selected.kind)) app.select({ kind: "ground" });
+    if (tool === "ground") viewport.stepBack();
+    if (tool === "ground" && layout && shape() === "sheet") layout.open("side", false);
     show();
   },
   planned: (motor) => app.values[`${MOTOR_KEYS[motor]}_state`] === "Breaks",
@@ -178,6 +190,7 @@ const app = {
   },
   removeArea(index) {
     if (app.locked()) { app.blocked(); return; }
+    letGo();
     app.selected = app.values.route.length > 1 ? { kind: "area", index: Math.max(0, index - 1) } : { kind: "route" };
     app.set({ route: app.values.route.filter((_, at) => at !== index) });
   },
@@ -186,6 +199,38 @@ const app = {
     route.splice(to, 0, ...route.splice(from, 1));
     app.selected = { kind: "area", index: to };
     app.set({ route });
+  },
+  setBrush(kind) {
+    app.brush = kind;
+    [...element("brushes").children].forEach((button) => button.setAttribute("aria-pressed", button.dataset.brush === kind));
+    if (app.tool !== "ground") app.setTool("ground");
+    show();
+  },
+  addPiece(piece) {
+    if (app.locked()) { app.blocked(); return; }
+    const { ground_pieces: pieces } = app.values;
+    if (pieces.length >= setting("ground_pieces").most) { app.blocked(`That's the most shapes one terrain can have, ${pieces.length}. Delete one first.`); return; }
+    app.selected = { kind: "piece", index: pieces.length };
+    app.set({ ground_pieces: [...pieces, tidied(piece)] });
+  },
+  changePiece(index, piece, dragging = true) {
+    app.set({ ground_pieces: app.values.ground_pieces.map((old, at) => (at === index ? tidied(piece) : old)) }, dragging);
+  },
+  copyPiece(index) {
+    const [kind, side, forward, ...others] = app.values.ground_pieces[index];
+    app.addPiece([kind, ...freeSpot(side, forward), ...others]);
+  },
+  removePiece(index) {
+    if (app.locked()) { app.blocked(); return; }
+    letGo();
+    app.selected = { kind: "ground" };
+    app.set({ ground_pieces: app.values.ground_pieces.filter((_, at) => at !== index) });
+  },
+  steepBelow: ([side, forward]) => viewport.steepness(side, forward),
+  flattenBelow([side, forward, , radius]) {
+    const chosen = app.selected;
+    app.addPiece(["Flat", side, forward, Math.max(4, radius + 2), 1, 0]);
+    app.select(chosen);
   },
   moved() {
     if (hinted) return;
@@ -204,6 +249,12 @@ const app = {
 };
 
 const round = (value, step) => Number((Math.round(value / step) * step).toFixed(2));
+function freeSpot(side, forward) {
+  const free = ([x, y]) => Math.max(Math.abs(x), Math.abs(y)) <= 20 && app.values.ground_pieces.every((piece) => Math.hypot(piece[1] - x, piece[2] - y) > 2);
+  const around = [0, 3, 6, 9, 12].flatMap((far) => [[far, 0], [0, -far], [-far, 0], [0, far]]).map(([x, y]) => [side + x, forward + y]);
+  return around.find(free) || [side, forward];
+}
+const tidied = ([kind, ...numbers]) => [kind, ...numbers.map((value) => round(value, 0.1))];
 const setting = (key) => sandbox.settings.find((item) => item.key === key);
 const defaults = () => Object.fromEntries(sandbox.settings.map((item) => [item.key, item.default]));
 const onGround = ([side, forward, height]) => [side, forward, height + viewport.groundAt(side, forward)];
@@ -261,12 +312,15 @@ function save() {
 function usable(item, value) {
   if (item.type === "slider") return Number.isFinite(value) && value >= item.low && value <= item.high;
   if (item.type === "choice") return item.options.includes(value);
+  if (item.type === "pieces") return Array.isArray(value);
   return Array.isArray(value) && value.length <= item.most;
 }
 
 function kept(item, value) {
+  const within = (numbers) => numbers.length === item.limits.length && numbers.every((number, at) => Number.isFinite(number) && number >= item.limits[at][0] && number <= item.limits[at][1]);
+  if (item.type === "pieces") return value.filter((piece) => Array.isArray(piece) && item.options.includes(piece[0]) && within(piece.slice(1))).slice(0, item.most);
   if (item.type !== "areas") return value;
-  return value.filter((area) => Array.isArray(area) && area.length === item.limits.length && area.every((number, at) => Number.isFinite(number) && number >= item.limits[at][0] && number <= item.limits[at][1]));
+  return value.filter((area) => Array.isArray(area) && within(area));
 }
 
 function showScenario() {
@@ -291,7 +345,7 @@ function keepComfort() {
 
 function useScenario(changes, play = true) {
   app.values = { ...defaults(), ...changes };
-  if (["area", "motor"].includes(app.selected.kind)) app.selected = { kind: groupOf(app.selected.kind) };
+  if (["area", "motor", "piece"].includes(app.selected.kind)) app.selected = { kind: groupOf(app.selected.kind) };
   app.settle();
   showScenario();
   panels.refresh();
@@ -317,6 +371,7 @@ function travel(from, to) {
     moveTo(onlyMotors ? Math.min(clock, ...motors.flatMap((key) => [before, app.values].filter((set) => set[`${key}_state`] === "Breaks").map((set) => set[`${key}_time`]))) : 0);
   }
   if (app.selected.kind === "area" && app.selected.index >= app.values.route.length) app.selected = { kind: "route" };
+  if (app.selected.kind === "piece" && app.selected.index >= app.values.ground_pieces.length) app.selected = { kind: "ground" };
   showHistory();
   save();
   showScenario();
@@ -325,13 +380,33 @@ function travel(from, to) {
   show();
 }
 
-const undo = () => travel(history, undone);
-const redo = () => travel(undone, history);
+const letGo = () => { viewport.letGo(); app.settle(); };
+const undo = () => { letGo(); travel(history, undone); };
+const redo = () => { letGo(); travel(undone, history); };
 
 function run({ play = false, fit = false } = {}) {
   clearTimeout(retry);
   wanted = { values: { ...app.values }, play: play || Boolean(wanted?.play), fit: fit || Boolean(wanted?.fit) };
+  shapeLand().catch(() => {});
   if (!calculating) calculate();
+}
+
+function shapeLand() {
+  shaping ??= (async () => {
+    try {
+      for (let ground = await groundFor(app.values); ground; ground = await groundFor(app.values)) {
+        land = ground.key;
+        app.gentle = ground.facts.gentle;
+        app.steepest = ground.facts.steepest;
+        viewport.shape(ground.facts);
+        panels.refresh();
+        if (result) show();
+      }
+    } finally {
+      shaping = null;
+    }
+  })();
+  return shaping;
 }
 
 async function send(path, values) {
@@ -342,8 +417,8 @@ async function send(path, values) {
 }
 
 async function groundFor(values) {
-  const key = JSON.stringify(values.ground === "Flat" ? "Flat" : GROUND.map((name) => values[name]));
-  return key === land ? null : { key, facts: await send("/ground", Object.fromEntries(GROUND.map((name) => [name, values[name]]))) };
+  const key = JSON.stringify([values.ground === "Flat" ? "Flat" : GROUND.map((name) => values[name]), values.ground_pieces]);
+  return key === land ? null : { key, facts: await send("/ground", Object.fromEntries([...GROUND, "ground_pieces"].map((name) => [name, values[name]]))) };
 }
 
 async function calculate() {
@@ -353,15 +428,9 @@ async function calculate() {
     wanted = null;
     const slow = setTimeout(() => { waitingLong = true; say("Calculating the flight"); show(); }, 300);
     try {
-      const [answer, ground] = await Promise.all([send("/run", job.values), groundFor(job.values)]);
-      if (ground) {
-        land = ground.key;
-        app.gentle = ground.facts.gentle;
-        viewport.shape(ground.facts);
-        panels.refresh();
-      }
+      const [answer] = await Promise.all([send("/run", job.values), shapeLand()]);
       accept(answer, job);
-      if (ground) { lastPath = null; show(); }
+      if (land !== flownOver) { flownOver = land; lastPath = null; show(); }
     } catch (problem) {
       if (wanted) { wanted.play ||= job.play; wanted.fit ||= job.fit; continue; }
       if (problem instanceof TypeError) {
@@ -442,9 +511,9 @@ function show() {
   const waiting = !app.locked();
   if (waiting === wasLocked) {
     wasLocked = !waiting;
-    if (wasLocked && app.tool === "area") app.setTool("select");
+    if (wasLocked && app.tool !== "select") app.setTool("select");
     document.body.classList.toggle("locked", wasLocked);
-    element("tool-area").disabled = wasLocked;
+    element("tool-area").disabled = element("tool-ground").disabled = wasLocked;
     panels.refresh();
   }
   const now = between(result, clock);
@@ -466,6 +535,10 @@ function show() {
     accent: accent(),
     areas: values.mode === "Autopilot" ? values.route : [],
     reached: result.reached.map((when) => when !== null && when <= clock),
+    pieces: values.ground_pieces,
+    pieceSizes: setting("ground_pieces").limits[2],
+    pieceHeights: setting("ground_pieces").limits[3],
+    brush: { kind: app.brush, ...BRUSHES[app.brush], turn: 0 },
     selected,
     editable: waiting,
     tool: app.tool,
@@ -475,7 +548,7 @@ function show() {
     planned: waiting ? MOTOR_KEYS.flatMap((key, motor) => (values[`${key}_state`] === "Breaks" ? [{ motor, text: app.motorState(motor) }] : [])) : [],
     air: airNow(),
     effects,
-  }, app.follow && followNext);
+  }, app.follow && followNext && !(waiting && viewport.busy));
   followNext = true;
   timeline.update({ flight: result, clock, metric, events: eventsOf(result), motor: selected.kind === "motor" ? selected.index : null });
   data.update(result, frame);
@@ -489,9 +562,10 @@ function show() {
   });
   element("clock").textContent = `${clock.toFixed(2)} s of ${lastTime().toFixed(0)} s`;
   element("stop").disabled = waiting;
-  element("hint").classList.toggle("warn", Boolean(warning && !waiting));
-  element("hint").textContent = warning && !waiting ? notice
+  element("hint").classList.toggle("warn", Boolean(warning));
+  element("hint").textContent = warning ? notice
     : waitingLong && !waiting ? "Working out what happens next" : app.tool === "area" ? "Click to add an area, or drag to set its size. Press 1 when you are done."
+    : app.tool === "ground" ? `${TOUCH ? "Tap" : "Click"} the ground to add a ${app.brush === "Flat" ? "flat spot" : app.brush.toLowerCase()}, or drag to set its ${["Ridge", "Cliff"].includes(app.brush) ? "size and direction" : "size"}.${TOUCH ? "" : " Press 1 when you are done."}`
     : selected.kind === "motor" ? "Double-click a motor to break or repair it."
       : waiting && !hinted ? `Drag the drone or an arrow to move it. Drag empty space to look around, ${TOUCH ? "pinch" : "scroll"} to zoom.` : "";
   element("hint").hidden = !element("hint").textContent;
@@ -561,6 +635,13 @@ function setFollow(value) {
 
 element("tool-select").onclick = () => app.setTool("select");
 element("tool-area").onclick = () => app.setTool(app.tool === "area" ? "select" : "area");
+element("tool-ground").onclick = () => app.setTool(app.tool === "ground" ? "select" : "ground");
+element("brushes").replaceChildren(...Object.keys(BRUSHES).map((kind) => {
+  const button = make("button", { type: "button", innerHTML: SHAPES[kind], onclick: ({ detail }) => { app.setBrush(kind); if (!detail) app.addPiece([kind, ...freeSpot(0, 0), BRUSHES[kind].size, BRUSHES[kind].height, 0]); } }, make("span", { textContent: kind }));
+  button.dataset.brush = kind;
+  button.setAttribute("aria-pressed", kind === app.brush);
+  return button;
+}));
 element("play").onclick = togglePlay;
 element("stop").onclick = () => moveTo(0);
 element("follow").onclick = () => { setFollow(!app.follow); save(); };
@@ -605,7 +686,7 @@ document.addEventListener("keydown", (event) => {
   if (corner !== undefined && !event.shiftKey) { event.preventDefault(); app.toggleMotor(corner); return; }
   const actions = {
     " ": togglePlay,
-    Escape: () => (app.tool === "area" ? app.setTool("select") : moveTo(0)),
+    Escape: () => (app.tool !== "select" ? app.setTool("select") : moveTo(0)),
     ArrowLeft: () => moveTo(clock - (event.shiftKey ? 1 : 0.05)),
     ArrowRight: () => moveTo(clock + (event.shiftKey ? 1 : 0.05)),
     ",": () => jump(-1),
@@ -620,6 +701,7 @@ document.addEventListener("keydown", (event) => {
     "?": () => menu.show("Help"),
     1: () => app.setTool("select"),
     2: () => app.setTool("area"),
+    3: () => app.setTool("ground"),
     f: () => viewport.focus(),
     "+": () => viewport.zoom(1 / 1.2),
     "=": () => viewport.zoom(1 / 1.2),
@@ -630,7 +712,7 @@ document.addEventListener("keydown", (event) => {
       const motor = viewport.motorUnderPointer ?? (selected.kind === "motor" ? selected.index : null);
       if (motor !== null) app.toggleMotor(motor);
     },
-    Delete: () => { if (selected.kind === "area") app.removeArea(selected.index); },
+    Delete: () => { if (selected.kind === "area") app.removeArea(selected.index); if (selected.kind === "piece") app.removePiece(selected.index); },
   };
   const action = actions[event.key.length === 1 ? event.key.toLowerCase() : event.key];
   if (action) { event.preventDefault(); action(); }

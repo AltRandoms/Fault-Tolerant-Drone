@@ -45,6 +45,15 @@ const faint = (d) => `<path class="faint" d="${d}"/>`;
 const ahead = (x, y, turn) => `<path class="nose" transform="translate(${x} ${y}) rotate(${turn})" d="M0-13v-9M-3.5-18.5 0-22l3.5 3.5"/>`;
 const mark = (sign, x) => `<text x="${x}" y="24" fill="currentColor" stroke="none" font-size="17" font-weight="600" text-anchor="middle">${sign}</text>`;
 
+export const SHAPES = {
+  Hill: picture('<path d="M4 30h6c9 0 10-18 20-18s11 18 20 18h6"/>'),
+  Dip: picture('<path d="M4 12h6c9 0 10 17 20 17s11-17 20-17h6"/>'),
+  Ridge: picture('<path d="M6 31 26 11 54 21"/><path d="M26 11 38 31 54 21"/><path d="M6 31h32"/>'),
+  Cliff: picture('<path d="M4 12h27l3 18h22"/><path class="faint" d="M9 12v18M18 12v18M27 12v18"/>'),
+  Plateau: picture('<path d="M4 30h8l6-16h24l6 16h8"/>'),
+  Flat: picture('<path d="M4 16c5-6 9 6 14 6h24c5 0 9-12 14-6"/><path class="faint" d="M18 28h24"/>'),
+};
+
 export const PICTURES = {
   Autopilot: picture(`<path class="faint" d="M30 1v5M30 32v5M10 19h5M45 19h5"/><circle class="faint" cx="30" cy="19" r="15"/>${above(30, 19, 0)}`),
   "Fixed power": picture('<path class="faint" d="M15 6v26M25 6v26M35 6v26M45 6v26"/><path stroke-width="3" d="M12.5 13h5M22.5 20h5M32.5 16h5M42.5 24h5"/>'),
@@ -56,6 +65,8 @@ export const PICTURES = {
   Hills: picture('<path d="M4 29c8 0 9-14 18-14s9 10 16 10 8-7 18-7"/><path class="faint" d="M10 34h40"/>'),
   Ridges: picture('<path d="M4 29 17 11l8 13 10-15 9 14 4-5 8 11"/><path class="faint" d="M10 34h40"/>'),
   Rough: picture('<path d="M4 28l4-3 3 2 5-9 4 3 4-6 5 8 3-3 5 6 5-4 4 3 5-7 5 5"/><path class="faint" d="M10 34h40"/>'),
+  Cliffs: picture('<path d="M4 29h9l2-7h10l2-8h12l2 9h8l2 6h5"/><path class="faint" d="M10 34h40"/>'),
+  Mixed: picture('<path d="M4 28h10c6 0 7-10 12-10s4 5 7 5l6-13 5 10 3-3 3 6 3-2 3 4"/><path class="faint" d="M10 34h40"/>'),
   "Not told": picture(`${above(21, 19, 0, 'class="gone"')}${mark("?", 45)}`),
   "Told which motor": picture(`${above(21, 19, 0, 'class="known"')}${mark("!", 45)}`),
 };

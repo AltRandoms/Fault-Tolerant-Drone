@@ -11,6 +11,10 @@ const AXES = ["axis-x", "axis-y", "axis-z"];
 const AXIS_COLORS = AXES.map(rgb);
 const AREA = rgb("amber");
 const REACHED = rgb("green");
+const LAND = rgb("tone-ground");
+const TOUCH = matchMedia("(pointer: coarse)").matches;
+const DIRECTED = ["Ridge", "Cliff"];
+const RIDGE_WIDTH = 0.4;
 const PICKED = rgb("blue");
 const COMPASS = { size: 26, inset: 42, letter: 8, smallest: 420 };
 const GLIDE = 200;
@@ -19,6 +23,8 @@ const GRAVITY = 9.81;
 const PIECE_LIFE = 6;
 const AREA_HALF = 1;
 const NEW_RADIUS = 2;
+const LOWEST = -8;
+const WORKING_DISTANCE = 24;
 const WISPS = 380;
 const SMALLEST_AIR = 9;
 
@@ -88,6 +94,7 @@ export function createViewport(canvas, labels, actions) {
   const fingers = new Map();
   let hover = null;
   let ghost = null;
+  let stamp = null;
   let dirty = true;
   let framed = { start: [0, 0, 0], offset: [0, 0, 0] };
   const followed = (spot) => add(spot, framed.offset, 1 / (1 + Math.hypot(...minus(spot, framed.start)) / 6));
@@ -211,8 +218,38 @@ export function createViewport(canvas, labels, actions) {
     const { selected, editable, areas, drone } = scene;
     if (!editable) return null;
     if (selected.kind === "area" && areas[selected.index]) return areas[selected.index].slice(0, 3);
-    if (selected.kind === "drone") return posed(drone);
+    if (selected.kind === "drone" && scene.tool !== "ground") return posed(drone);
+    const piece = scene.pieces[selected.index];
+    if (selected.kind === "piece" && piece) return onGround(piece);
     return null;
+  }
+
+  const onGround = ([, x, y]) => [x, y, ground(x, y)];
+  const pieceEnd = ([, x, y, size, , way]) => [x + size * Math.sin((way * Math.PI) / 180), y + size * Math.cos((way * Math.PI) / 180)];
+  const movesUp = () => scene.selected.kind !== "piece" || scene.pieces[scene.selected.index][0] !== "Flat";
+  const editingLand = () => scene.editable && (scene.tool === "ground" || (scene.tool === "select" && ["ground", "piece"].includes(scene.selected.kind)));
+
+  function outlineOf([kind, x, y, size, , way]) {
+    const [sine, cosine] = [Math.sin((way * Math.PI) / 180), Math.cos((way * Math.PI) / 180)];
+    return Array.from({ length: 49 }, (_, step) => {
+      const angle = (step / 48) * Math.PI * 2;
+      const [beside, ahead] = [size * Math.sin(angle) * (kind === "Ridge" ? RIDGE_WIDTH : 1), size * Math.cos(angle)];
+      const spot = [x + beside * cosine + ahead * sine, y - beside * sine + ahead * cosine];
+      return [...spot, ground(...spot) + 0.06];
+    });
+  }
+
+  function hitPiece(x, y) {
+    const near = (spot, most) => { const at = onScreen(spot); return at && Math.hypot(at[0] - x, at[1] - y) < most ? at[3] : null; };
+    const { selected, pieces } = scene;
+    const piece = selected.kind === "piece" && pieces[selected.index];
+    if (piece) {
+      const end = pieceEnd(piece);
+      if (near([...end, ground(...end)], TOUCH ? 24 : 12) !== null) return { kind: "end", index: selected.index };
+      const rim = DIRECTED.includes(piece[0]) ? [] : outlineOf(piece).map(onScreen);
+      for (let step = 1; step < rim.length; step++) if (rim[step - 1] && rim[step] && gapToLine([x, y], rim[step - 1], rim[step]) < 7) return { kind: "end", index: selected.index };
+    }
+    return pieces.map((each, index) => ({ kind: "piece", index, depth: near(onGround(each), TOUCH ? 24 : 14) })).filter(({ depth }) => depth !== null).sort((a, b) => a.depth - b.depth)[0] || null;
   }
 
   const gizmoSize = (spot) => 86 / (onScreen(spot)?.[2] || 86);
@@ -228,12 +265,17 @@ export function createViewport(canvas, labels, actions) {
     if (spot) {
       const start = onScreen(spot);
       const size = gizmoSize(spot);
-      const gaps = LEVEL.map((way) => {
+      const gaps = LEVEL.map((way, axis) => {
+        if (axis === 2 && !movesUp()) return Infinity;
         const [from, to] = [0.25, 1].map((share) => onScreen(add(spot, way, size * share)));
         return from && to && Math.hypot(to[0] - start[0], to[1] - start[1]) > 14 ? gapToLine([x, y], from, to) : Infinity;
       });
       const best = gaps.indexOf(Math.min(...gaps));
       if (gaps[best] < 9) return { kind: "axis", axis: best, of: scene.selected };
+    }
+    if (editingLand()) {
+      const piece = hitPiece(x, y);
+      if (piece || scene.tool === "ground") return piece;
     }
     const { areas, drone, selected } = scene;
     if (scene.editable && selected.kind === "area" && areas[selected.index]) {
@@ -269,6 +311,33 @@ export function createViewport(canvas, labels, actions) {
     return above([...inArena([flat[0], flat[1], height]), NEW_RADIUS]);
   }
 
+  function pieceUnder(x, y) {
+    const spot = onTerrain(x, y, 0);
+    if (!spot || Math.max(Math.abs(spot[0]), Math.abs(spot[1])) > EDGE + 1) return null;
+    return [scene.brush.kind, limit(spot[0], -EDGE, EDGE), limit(spot[1], -EDGE, EDGE), scene.brush.size, scene.brush.height, scene.brush.turn];
+  }
+
+  function pulled([kind, x, y, size, height, way], spot) {
+    const [dx, dy] = [spot[0] - x, spot[1] - y];
+    const turned = DIRECTED.includes(kind) ? (Math.round((Math.atan2(dx, dy) * 36) / Math.PI) * 5 + 360) % 360 : way;
+    return [kind, x, y, limit(Math.hypot(dx, dy), ...scene.pieceSizes), height, turned];
+  }
+
+  function beginPiece(hit, x, y) {
+    const { index } = hit.kind === "axis" ? hit.of : hit;
+    const piece = [...scene.pieces[index]];
+    const from = onGround(piece);
+    if (hit.kind === "end") {
+      const spot = onTerrain(x, y, 0) || onLevel(x, y, from[2]) || [...pieceEnd(piece), from[2]];
+      const [dx, dy] = [spot[0] - piece[1], spot[1] - piece[2]];
+      const share = piece[3] / (Math.hypot(dx, dy) || 1);
+      const end = DIRECTED.includes(piece[0]) ? pieceEnd(piece) : [piece[1] + dx * share, piece[2] + dy * share];
+      return { mode: "end", index, piece, level: spot[2], offset: [end[0] - spot[0], end[1] - spot[1]], x, y };
+    }
+    const axis = hit.kind === "axis" ? hit.axis : null;
+    return { mode: "piece", index, piece, from, axis, start: axis === null ? onLevel(x, y, from[2]) : alongAxis(x, y, from, axis), x, y };
+  }
+
   const pointer = (event) => {
     aim();
     const box = canvas.getBoundingClientRect();
@@ -292,7 +361,7 @@ export function createViewport(canvas, labels, actions) {
   function slide(dx, dy) {
     const share = 1 / onScreen(camera.middle)[2];
     camera.middle = add(add(camera.middle, lens.right, -dx * share), lens.up, dy * share);
-    camera.middle[2] = Math.max(0, camera.middle[2]);
+    camera.middle[2] = Math.max(LOWEST, camera.middle[2]);
   }
 
   function pinched() {
@@ -323,6 +392,18 @@ export function createViewport(canvas, labels, actions) {
       return;
     }
     const hit = hitTest(x, y);
+    if (!hit && scene.tool === "ground") {
+      const piece = event.pointerType !== "touch" || fingers.size < 2 ? pieceUnder(x, y) : null;
+      grab = piece ? { mode: "stamp", piece, x, y } : { mode: "orbit", x, y };
+      ghost = null;
+      dirty = true;
+      return;
+    }
+    if (["piece", "end"].includes(hit?.kind) || hit?.of?.kind === "piece") {
+      if (hit.kind === "piece") actions.select({ kind: "piece", index: hit.index });
+      grab = beginPiece(hit, x, y);
+      return;
+    }
     if (!hit) grab = { mode: "orbit", x, y, click: true };
     else if (hit.kind === "edge") grab = { mode: "edge", index: hit.index };
     else if (hit.kind === "motor") { actions.select({ kind: "motor", index: hit.index }); grab = { mode: "orbit", x, y }; }
@@ -339,11 +420,13 @@ export function createViewport(canvas, labels, actions) {
     if (!grab) {
       if (where !== "sandbox") return;
       ghost = scene.tool === "area" ? areaUnder(x, y) : null;
+      stamp = null;
       const next = scene.tool === "area" ? null : hitTest(x, y);
       const changed = JSON.stringify([next?.kind, next?.index, next?.axis]) !== JSON.stringify([hover?.kind, hover?.index, hover?.axis]);
       hover = next;
-      if (changed || scene.tool === "area") dirty = true;
-      canvas.style.cursor = scene.tool === "area" ? "crosshair" : !hover ? "default" : hover.kind === "motor" || !scene.editable ? "pointer" : hover.kind === "edge" ? "ew-resize" : "move";
+      if (scene.tool === "ground" && !next && event.pointerType !== "touch") stamp = pieceUnder(x, y);
+      if (changed || scene.tool !== "select") dirty = true;
+      canvas.style.cursor = scene.tool === "area" || (scene.tool === "ground" && !hover && stamp) ? "crosshair" : !hover ? "default" : hover.kind === "motor" || !scene.editable ? "pointer" : ["edge", "end"].includes(hover.kind) ? "ew-resize" : "move";
       return;
     }
     dirty = true;
@@ -373,6 +456,23 @@ export function createViewport(canvas, labels, actions) {
       const [side, forward, height] = scene.areas[grab.index];
       const flat = onLevel(x, y, height);
       if (flat) actions.resizeArea(grab.index, limit(Math.hypot(flat[0] - side, flat[1] - forward), 0.5, 6));
+    } else if (grab.mode === "stamp") {
+      const spot = onLevel(x, y, ground(grab.piece[1], grab.piece[2]));
+      if (spot && Math.hypot(dx, dy) > 6) grab.piece = pulled(grab.piece, spot);
+    } else if (grab.mode === "end") {
+      const spot = onLevel(x, y, grab.level);
+      if (!spot || (!grab.moved && Math.hypot(dx, dy) < 3)) return;
+      grab.moved = true;
+      actions.changePiece(grab.index, pulled(grab.piece, [spot[0] + grab.offset[0], spot[1] + grab.offset[1]]));
+    } else if (grab.mode === "piece") {
+      if (!grab.moved && Math.hypot(dx, dy) < 4) return;
+      const now = grab.axis === null ? onLevel(x, y, grab.from[2]) : alongAxis(x, y, grab.from, grab.axis);
+      if (now === null || grab.start === null) return;
+      grab.moved = true;
+      const [kind, side, forward, size, height, way] = grab.piece;
+      const [right, ahead, up] = grab.axis === null ? minus(now, grab.start) : LEVEL[grab.axis].map((share) => share * (now - grab.start));
+      const change = grab.axis === 2 ? (kind === "Dip" ? -up : up) : 0;
+      actions.changePiece(grab.index, [kind, limit(side + right, -EDGE, EDGE), limit(forward + ahead, -EDGE, EDGE), size, limit(height + change, ...scene.pieceHeights), way]);
     } else if (grab.mode === "move") {
       if (!grab.moved && Math.hypot(dx, dy) < 4) return;
       if (!grab.moved && !grab.isArea) actions.liftDrone(grab.from);
@@ -396,11 +496,12 @@ export function createViewport(canvas, labels, actions) {
     if (done.mode === "pinch") return;
     if (done.moved || (done.mode === "orbit" && !done.click)) actions.moved();
     if (event.type === "pointercancel") { actions.settle(); return; }
+    if (done.mode === "stamp") { stamp = null; actions.addPiece(done.piece); }
     if (done.mode === "new") { ghost = null; actions.addArea(below(done.area)); }
-    if (done.mode === "orbit" && done.click) actions.select({ kind: "drone" });
+    if (done.mode === "orbit" && done.click) actions.select({ kind: scene.selected.kind === "piece" ? "ground" : "drone" });
     if (done.mode === "edge" || done.moved) actions.settle();
   };
-  canvas.onpointerleave = () => { if (!grab) { hover = ghost = null; dirty = true; } };
+  canvas.onpointerleave = () => { if (!grab) { hover = ghost = stamp = null; dirty = true; } };
   canvas.ondblclick = (event) => {
     if (!able() || where !== "sandbox" || scene.tool !== "select") return;
     const hit = hitTest(...pointer(event));
@@ -441,6 +542,23 @@ export function createViewport(canvas, labels, actions) {
     });
   }
 
+  const placing = () => (grab?.mode === "stamp" ? grab.piece : stamp);
+
+  function drawPieces(strokes) {
+    if (!editingLand()) return;
+    const draft = placing();
+    [...scene.pieces.map((piece, index) => ({ piece, index })), ...(draft ? [{ piece: draft, index: -1 }] : [])].forEach(({ piece, index }) => {
+      const picked = index === -1 || (scene.selected.kind === "piece" && scene.selected.index === index);
+      const color = picked ? PICKED : LAND;
+      const rim = outlineOf(piece);
+      rim.slice(1).forEach((spot, at) => strokes.push([rim[at], spot, [...color, picked ? 0.95 : 0.5], picked ? 1.7 : 1.1]));
+      if (!picked || !DIRECTED.includes(piece[0])) return;
+      const end = pieceEnd(piece);
+      const line = Array.from({ length: 13 }, (_, step) => [0, 1].map((axis) => piece[axis + 1] + ((end[axis] - piece[axis + 1]) * step) / 12)).map((spot) => [...spot, ground(...spot) + 0.06]);
+      line.slice(1).forEach((spot, at) => strokes.push([line[at], spot, [...color, 0.7], 1.1]));
+    });
+  }
+
   function drawPath(strokes) {
     const { path, frame, accent, lastPath } = scene;
     if (!scene.effects.path) return;
@@ -466,7 +584,7 @@ export function createViewport(canvas, labels, actions) {
     });
   }
 
-  function drawPieces(drone) {
+  function drawBroken(drone) {
     if (!scene.effects.pieces) return;
     const scale = scene.look.size;
     drone.breaks.forEach(({ motor, age, from }) => {
@@ -498,7 +616,7 @@ export function createViewport(canvas, labels, actions) {
     renderer.depth(true);
     const size = gizmoSize(spot);
     const active = grab?.mode === "move" ? grab.axis : hover?.kind === "axis" ? hover.axis : null;
-    arrows.forEach((arrow, axis) => renderer.draw(arrow, stretch(size, size, size, spot), { color: [...(axis === active ? rgb("ink") : AXIS_COLORS[axis]), 1], side: "both" }));
+    arrows.forEach((arrow, axis) => (axis < 2 || movesUp()) && renderer.draw(arrow, stretch(size, size, size, spot), { color: [...(axis === active ? rgb("ink") : AXIS_COLORS[axis]), 1], side: "both" }));
   }
 
   function clearLabels() {
@@ -534,6 +652,8 @@ export function createViewport(canvas, labels, actions) {
     });
     pen.font = type(500);
     if (ghost) write(`${below(ghost)[2].toFixed(1)} m high, ${ghost[3].toFixed(1)} m radius`, onScreen(ghost.slice(0, 3)), tone("blue-light"), -16);
+    if (ghost && hills && terrain.steepness(ghost[0], ghost[1]) > hills.steepest) write("Too steep to land here", onScreen([ghost[0], ghost[1], ground(ghost[0], ghost[1])]), tone("red"), 14);
+    drawNames();
     scene.events.forEach(({ text, spot }) => {
       const at = onScreen(spot);
       if (!at) return;
@@ -564,6 +684,29 @@ export function createViewport(canvas, labels, actions) {
       write(MOTOR_NAMES[motor], onScreen(add(posed(drone), turn(drone.axes, [...MOTOR_PLACES[motor], 0.09]), scene.look.size)), tone("ink"), -8);
     }
     drawMarks();
+  }
+
+  function drawNames() {
+    if (!editingLand()) return;
+    const dot = (spot, color, size) => {
+      const at = onScreen(spot);
+      if (!at) return;
+      pen.beginPath();
+      pen.arc(at[0], at[1], size, 0, Math.PI * 2);
+      pen.fillStyle = color;
+      pen.fill();
+      pen.lineWidth = 1.5;
+      pen.strokeStyle = tone("field");
+      pen.stroke();
+    };
+    scene.pieces.forEach((piece, index) => {
+      const picked = scene.selected.kind === "piece" && scene.selected.index === index;
+      dot(onGround(piece), tone(picked ? "blue-light" : "tone-ground"), picked ? 4 : 5);
+      if (picked) dot([...pieceEnd(piece), ground(...pieceEnd(piece))], tone("blue-light"), TOUCH ? 8 : 5);
+      if (picked || hover?.kind === "piece" && hover.index === index) write(piece[0], onScreen(onGround(piece)), tone(picked ? "blue-light" : "ink"), 18);
+    });
+    const draft = placing();
+    if (draft) write(`${draft[0]}, ${draft[3].toFixed(1)} m`, onScreen(onGround(draft)), tone("blue-light"), -16);
   }
 
   function drawMarks() {
@@ -702,10 +845,11 @@ export function createViewport(canvas, labels, actions) {
     renderer.once(true);
     parts.filter(picked).forEach(({ mesh, model: pose }) => renderer.draw(mesh, pose, { color: [...PICKED, 1], push: outline, side: "back" }));
     renderer.once(false);
-    drawPieces(drone);
+    drawBroken(drone);
     strokes.push([[side, forward, ground(side, forward)], middle, [1, 1, 1, 0.2], 1]);
     drawPath(strokes);
     drawAreas(strokes);
+    drawPieces(strokes);
     renderer.lines(strokes);
     if (scene.effects.blur) model.blur(drone, middle, scale, disc);
     drawWind();
@@ -726,7 +870,7 @@ export function createViewport(canvas, labels, actions) {
       else trip = null;
       where = next;
       if (!trip?.moves) camera = views[where];
-      grab = hover = ghost = null;
+      grab = hover = ghost = stamp = null;
       canvas.style.cursor = "default";
       dirty = true;
     },
@@ -738,8 +882,10 @@ export function createViewport(canvas, labels, actions) {
     },
     get motorUnderPointer() { return hover?.kind === "motor" ? hover.index : null; },
     blow(air) { if (scene) { scene.air = air; dirty = true; } },
+    letGo() { grab = ghost = stamp = null; dirty = true; },
     get busy() { return Boolean(grab); },
     groundAt: (x, y) => terrain.at(x, y),
+    steepness: (x, y) => terrain.steepness(x, y),
     shape(facts) {
       if (hills) renderer.drop(hills.mesh);
       terrain = createTerrain(facts);
@@ -749,18 +895,28 @@ export function createViewport(canvas, labels, actions) {
     update(next, follow) {
       const { middle } = views.sandbox;
       if (scene && follow) views.sandbox.middle = add(middle, minus(followed(next.drone.spot), followed(scene.drone.spot)));
-      views.sandbox.middle[2] = Math.max(0, views.sandbox.middle[2]);
+      views.sandbox.middle[2] = Math.max(LOWEST, views.sandbox.middle[2]);
       scene = { ...next, areas: next.areas.map(above) };
       dirty = true;
     },
     focus() {
       const { selected, areas, drone } = scene;
       const area = selected.kind === "area" && areas[selected.index];
+      const piece = selected.kind === "piece" && scene.pieces[selected.index];
+      if (piece) { views.sandbox.middle = onGround(piece); views.sandbox.distance = Math.max(10, piece[3] * 4); dirty = true; return; }
       views.sandbox.middle = area ? area.slice(0, 3) : [...drone.spot];
       views.sandbox.distance = area ? Math.max(6, area[3] * 5) : scene.look.size * 0.95;
       dirty = true;
     },
     zoom(times) { if (able()) zoom(times); },
+    stepBack() {
+      if (views.sandbox.distance >= WORKING_DISTANCE) return;
+      views.sandbox.distance = WORKING_DISTANCE;
+      views.sandbox.pitch = Math.max(0.6, views.sandbox.pitch);
+      const { middle } = views.sandbox;
+      views.sandbox.middle = [middle[0], middle[1], ground(middle[0], middle[1])];
+      dirty = true;
+    },
     showAll(points, beside = 0) {
       const range = [0, 1, 2].map((axis) => [Math.min(...points.map((point) => point[axis])), Math.max(...points.map((point) => point[axis]))]);
       views.sandbox.middle = range.map(([low, high]) => (low + high) / 2);
