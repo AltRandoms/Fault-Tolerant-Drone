@@ -20,7 +20,10 @@ PAGES = {
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     **{
         f"/{name}.js": (f"{name}.js", "text/javascript; charset=utf-8")
-        for name in ("app", "drone", "panels", "renderer", "timeline", "viewport")
+        for name in (
+            *("app", "data", "drone", "icons", "layout", "model"),
+            *("panels", "picker", "renderer", "timeline", "viewport"),
+        )
     },
 }
 

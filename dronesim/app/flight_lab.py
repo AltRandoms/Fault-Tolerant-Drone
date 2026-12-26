@@ -57,6 +57,7 @@ SETTINGS = (
     Slider("spin", "Spin (counterclockwise is positive)", -5, 5, 0.1, 0, "turns/s", "Start"),
     Choice("mode", "Control", ("Autopilot", "Fixed power"), "Autopilot", "Flying"),
     Choice("goal", "Autopilot's goal", ("Stay in the air", "Land"), "Stay in the air", "Flying", PILOT),
+    Choice("facing", "Faces", ("Where it flies", "Straight ahead"), "Where it flies", "Flying", PILOT),
     Slider("duration", "Flight length", 5, 60, 1, 20, "s", "Flying"),
     Areas("route", "Route", ((-20, 20), (-20, 20), (1, 30), (0.5, 6)), 12, only_when=PILOT),
     Slider("front_left", "Front left motor", 0, 100, 0.5, 50, "%", "Flying", HANDS),
@@ -249,14 +250,15 @@ def simulate(values):
     land = values["goal"] == "Land"
     delay = values["control_delay"] / 1000
     realism = {"sensors": Sensors(values["sensor_error"], 1), "control_delay": delay}
+    travel = values["facing"] == "Where it flies"
     told = values["mode"] == "Autopilot" and values["told"] == "Told which motor"
 
     def fly(heard):
         route = Route(points, land)
         if can_recover(heard):
-            steer = recovery_autopilot(drone, route, heard, values["notice"], land=land, control_delay=delay).steer
+            steer = recovery_autopilot(drone, route, heard, values["notice"], land=land, control_delay=delay, face_travel=travel).steer
         elif values["mode"] == "Autopilot":
-            steer = pid_autopilot(drone, route, land=land).steer
+            steer = pid_autopilot(drone, route, land=land, face_travel=travel).steer
         else:
             power = [values[motor] / 100 for motor in MOTORS]
             steer = lambda time, state: power

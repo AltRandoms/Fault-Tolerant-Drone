@@ -18,6 +18,7 @@ TILT_MEMORY_RANGE = 0.5
 LANDING_SPEED, TOUCHDOWN_SPEED, SLOWING = 2.5, 0.6, 0.4
 WAIT_BELOW, WAIT_SPEED = 3.0, 0.7
 TURN_PULL, TURN_BRAKE = 2.25, 3.0
+FACING_PULL, FACING_BRAKE, FACING_SPEED, FACING_PUSH, FACING_RANGE = 2.0, 4.0, 2.5, 5.0, 1.5
 
 
 def motor_mix(drone):
@@ -32,7 +33,11 @@ def landing_speed(height):
     return -max(TOUCHDOWN_SPEED, min(LANDING_SPEED, SLOWING * height))
 
 
-def pid_autopilot(drone, target, dt=0.005, land=False):
+def turn_left_to(wanted, heading):
+    return (wanted - heading + math.pi) % (2 * math.pi) - math.pi
+
+
+def pid_autopilot(drone, target, dt=0.005, land=False, face_travel=False):
     route = as_route(target, land)
     mix = motor_mix(drone)
     inertia_x, inertia_y, inertia_z = drone.inertia
@@ -42,7 +47,7 @@ def pid_autopilot(drone, target, dt=0.005, land=False):
     tilt_memory = [0.0, 0.0]
     expected = [0.0, 0.0]
     speeds = [0.0] * 4
-    aim, descending = [0.0, 0.0, 0.0], False
+    aim, descending, facing = [0.0, 0.0, 0.0], False, 0.0
     catch_up = 1 - math.exp(-dt / drone.motor_delay) if drone.motor_delay else 1.0
 
     def guess_wind(velocity, axes, motors):
@@ -58,10 +63,10 @@ def pid_autopilot(drone, target, dt=0.005, land=False):
             speeds[index] += catch_up * (math.sqrt(power) - speeds[index])
 
     def steer(time, state):
-        nonlocal descending
+        nonlocal descending, facing
         point = route.follow(time, state)
         if time == 0:
-            descending = False
+            descending, facing = False, 0.0
             memory[:] = [0.0, 0.0, 0.0]
             expected[:] = state[3:5]
             tilt_memory[:] = [0.0, 0.0]
@@ -104,7 +109,15 @@ def pid_autopilot(drone, target, dt=0.005, land=False):
                 tilt_memory[axis] = max(-limit, min(limit, tilt_memory[axis] + change))
         turn_x = TILT_PULL * lean_x - TILT_BRAKE * p + tilt_memory[0]
         turn_y = TILT_PULL * lean_y - TILT_BRAKE * q + tilt_memory[1]
-        turn_z = -TURN_PULL * heading - TURN_BRAKE * r
+        if face_travel:
+            ahead_x, ahead_y = aim[0] - position[0], aim[1] - position[1]
+            if math.hypot(ahead_x, ahead_y) > FACING_RANGE:
+                facing = math.atan2(-ahead_x, ahead_y)
+            speed = FACING_PULL * turn_left_to(facing, heading)
+            turn_z = FACING_BRAKE * (max(-FACING_SPEED, min(FACING_SPEED, speed)) - r)
+            turn_z = max(-FACING_PUSH, min(FACING_PUSH, turn_z))
+        else:
+            turn_z = -TURN_PULL * heading - TURN_BRAKE * r
         request = (
             drone.mass * upward / max(0.5, axes[2][2]),
             inertia_x * turn_x + (inertia_z - inertia_y) * q * r,

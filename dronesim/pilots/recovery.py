@@ -202,9 +202,9 @@ class Forecast:
         self.sent = [*(self.sent or [command] * self.waiting), command][-self.waiting - 1 :]
 
 
-def recovery_autopilot(drone, target, failure, notice_delay=0.0, dt=0.005, land=False, control_delay=0.0):
+def recovery_autopilot(drone, target, failure, notice_delay=0.0, dt=0.005, land=False, control_delay=0.0, face_travel=False):
     route = as_route(target, land)
-    ordinary = pid_autopilot(drone, route, dt, land and not failure.motors)
+    ordinary = pid_autopilot(drone, route, dt, land and not failure.motors, face_travel)
     if not failure.motors:
         return ordinary
     working, pair, way, spins, plan = plan_spin_up(drone, failure.motors, dt)

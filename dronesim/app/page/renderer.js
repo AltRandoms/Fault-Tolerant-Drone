@@ -23,6 +23,17 @@ void main() {
   shown = vec4(pow(base * (sky + 0.62 * key + 0.12 * fill) + 0.16 * shine, vec3(0.92)), 1.0);
 }`];
 
+const SKY = [`${HEAD}
+layout(location=0) in vec3 place; uniform mat3 lens; out vec3 ray;
+void main() { ray = lens * vec3(place.xy, 1.0); gl_Position = vec4(place.xy, 0.0, 1.0); }`, `${HEAD}
+in vec3 ray; out vec4 shown;
+void main() {
+  float up = normalize(ray).z;
+  vec3 color = mix(vec3(0.150, 0.205, 0.280), vec3(0.050, 0.062, 0.085), smoothstep(0.0, 0.5, up));
+  float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+  shown = vec4(color + grain / 255.0, 1.0);
+}`];
+
 const GROUND = [`${HEAD}
 layout(location=0) in vec3 place; uniform mat4 camera; uniform vec3 middle; out vec2 spot;
 void main() { vec3 world = vec3(place.xy * 400.0 + middle.xy, 0.0); spot = world.xy; gl_Position = camera * vec4(world, 1.0); }`, `${HEAD}
@@ -36,13 +47,13 @@ float lines(vec2 at, float gap, float wide) {
 void main() {
   float far = length(spot - eye.xy);
   float inside = step(max(abs(spot.x), abs(spot.y)), 20.0);
-  vec3 color = mix(vec3(0.105), vec3(0.135), inside);
+  vec3 color = mix(vec3(0.075, 0.090, 0.115), vec3(0.098, 0.120, 0.152), inside);
   float strength = mix(0.35, 1.0, inside);
-  color += strength * (0.075 * lines(spot, 1.0, 1.0) + 0.26 * lines(spot, 5.0, 1.2));
+  color += strength * (vec3(0.050, 0.068, 0.088) * lines(spot, 1.0, 1.0) + vec3(0.145, 0.215, 0.285) * lines(spot, 5.0, 1.2));
   vec2 edge = abs(abs(spot) - 20.0) / fwidth(spot);
   float border = max(edge.x < 1.5 && abs(spot.y) < 20.0 ? 1.0 : 0.0, edge.y < 1.5 && abs(spot.x) < 20.0 ? 1.0 : 0.0);
-  color = mix(color, vec3(0.62), border * 0.8);
-  shown = vec4(mix(color, vec3(0.105), smoothstep(40.0, 170.0, far)), 1.0);
+  color = mix(color, vec3(0.42, 0.66, 0.90), border * 0.85);
+  shown = vec4(mix(color, vec3(0.150, 0.205, 0.280), smoothstep(30.0, 190.0, far)), 1.0);
 }`];
 
 const LINES = [`${HEAD}
@@ -109,6 +120,7 @@ export function createRenderer(canvas) {
   }
 
   const lit = program(LIT);
+  const sky = program(SKY);
   const ground = program(GROUND);
   const lines = program(LINES);
 
@@ -140,21 +152,25 @@ export function createRenderer(canvas) {
   return {
     gl,
     mesh,
-    begin(camera, eye, middle) {
+    begin(camera, eye, { middle, lens, plain } = {}) {
       const ratio = window.devicePixelRatio || 1;
       const [width, height] = [Math.round(canvas.clientWidth * ratio), Math.round(canvas.clientHeight * ratio)];
       if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
       view = { camera, eye, size: [canvas.clientWidth, canvas.clientHeight] };
       gl.viewport(0, 0, width, height);
-      gl.clearColor(0.105, 0.105, 0.105, 1);
+      gl.clearColor(...(plain || [0.05, 0.06, 0.085]), 1);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
       gl.disable(gl.DEPTH_TEST);
       gl.disable(gl.BLEND);
+      if (plain) return;
+      gl.bindVertexArray(square.layout);
+      gl.useProgram(sky.made);
+      gl.uniformMatrix3fv(sky.at.lens, false, lens);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
       gl.useProgram(ground.made);
       gl.uniformMatrix4fv(ground.at.camera, false, camera);
       gl.uniform3fv(ground.at.eye, eye);
       gl.uniform3fv(ground.at.middle, middle);
-      gl.bindVertexArray(square.layout);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     },
     depth(on, write = on) {

@@ -1,4 +1,6 @@
 import { MOTOR_NAMES } from "/drone.js";
+import { ICONS } from "/icons.js";
+import { createPicker } from "/picker.js";
 
 export const MOTOR_KEYS = ["front_right", "front_left", "back_left", "back_right"];
 const ON_SCREEN = [1, 0, 2, 3];
@@ -6,31 +8,38 @@ const AXES = [["Side", "#e5483f"], ["Forward", "#6cc244"], ["Height", "#4488fa"]
 const START = ["start_side", "start_forward", "height"];
 const WEARS = ON_SCREEN.map((motor) => `${MOTOR_KEYS[motor]}_wear`);
 
+export const GROUPS = {
+  drone: { name: "Drone", icon: "drone", tone: "#62adff" },
+  motors: { name: "Motors", icon: "motors", tone: "#ff9f50" },
+  pilot: { name: "Pilot", icon: "pilot", tone: "#b89bff" },
+  route: { name: "Route", icon: "route", tone: "#f5c02e" },
+  wind: { name: "Wind", icon: "wind", tone: "#4fd1e0" },
+  wear: { name: "Wear", icon: "wear", tone: "#a3d65c" },
+  look: { name: "Look", icon: "look", tone: "#f28fd2" },
+};
+export const groupOf = (kind) => ({ motor: "motors", area: "route" })[kind] || kind;
+
 const SHEETS = {
-  drone: [
-    ["Start", ["start", "lean_side", "lean_forward", "spin"]],
-    ["Motors that break", ["frame", "failure_time"]],
-    ["Look", ["accent", "size_drawn"]],
-    ["Body", ["mass", "size", "front", "air"]],
-    ["Motors and propellers", ["lift", "airflow", "delay"]],
-  ],
+  drone: [["Start", ["start", "lean_side", "lean_forward", "spin"]], ["Body", ["mass", "size", "front", "air"]]],
+  motors: [["Motors that break", ["picker", "failure_time"]], ["Motors and propellers", ["lift", "airflow", "delay"]]],
   pilot: [
-    ["Flying", ["mode", "goal", "told", "notice", "duration"]],
+    ["Flying", ["mode", "goal", "facing", "told", "notice", "duration"]],
     ["Sensors and delay", ["control_delay", "sensor_error"]],
   ],
   wind: [["Wind", ["wind", "wind_way", "gustiness", "wind_seed"]], ["Sudden gust", ["sudden", "sudden_time"]]],
   wear: [["Wear", ["wear_speed", "quits", "luck"]], ["Wear at the start", WEARS]],
   route: [["Route", ["areas"]]],
+  look: [["Look", ["accent", "size_drawn"]]],
 };
 
 const SHORT = {
-  lean_side: "Lean sideways", lean_forward: "Lean forward", spin: "Spin", size: "Size, corner to corner", front: "Weight at the front",
+  facing: "Faces", lean_side: "Lean sideways", lean_forward: "Lean forward", spin: "Spin", size: "Size", front: "Front weight",
   wind: "Speed, 10 m up", wind_way: "Blows toward", sudden: "Extra speed", sudden_time: "Starts at", gustiness: "Natural gusts",
-  wind_seed: "Gust pattern", wear_speed: "Wear speed", lift: "Strength, each", told: "After a break", notice: "Time to notice", goal: "Goal",
+  wind_seed: "Gust pattern", air: "Air resistance", airflow: "Airflow effects", wear_speed: "Wear speed", lift: "Strength, each", told: "After a break", notice: "Time to notice", goal: "Goal",
   duration: "Flight length", failure_time: "Break time", ...Object.fromEntries(MOTOR_KEYS.map((key, motor) => [`${key}_wear`, MOTOR_NAMES[motor]])),
 };
 const HELP = {
-  lean_side: "Right is positive", lean_forward: "Forward is positive", spin: "Counterclockwise is positive", wind_way: "0° is forward, 90° is right",
+  size: "Motor to opposite motor", facing: "Which way the front points", lean_side: "Right is positive", lean_forward: "Forward is positive", spin: "Counterclockwise is positive", wind_way: "0° is forward, 90° is right",
   wear_speed: "Counts until a motor fails", front: "50% is balanced", told: "Told: the recovery autopilot takes over",
 };
 const UNITS = { "hours per second": "h/s", "g of lift": "g", "m/s extra": "m/s", "× normal": "×", "× typical": "×" };
@@ -45,12 +54,15 @@ function tidy(value, step) {
   return Number((Math.round(value / step) * step).toFixed((String(step).split(".")[1] || "").length));
 }
 
-export function createPanels({ items, title, search, fields }, app) {
+export function createPanels({ items, title, search, fields, groups, details }, app) {
   let settings = {};
   let refreshers = [];
   let shown = "";
   let nextId = 0;
   const closed = new Set();
+  const folded = new Set();
+  let shownChoice = "";
+  const picker = createPicker(make, (motor) => app.toggleMotor(motor));
   const values = () => app.values;
 
   function number({ low, high, step, unit = "", wraps, axis, name, get, set }) {
@@ -104,9 +116,12 @@ export function createPanels({ items, title, search, fields }, app) {
 
   function row(label, control, { target, back, visible, help } = {}) {
     const name = target ? make("label", { htmlFor: target.id, textContent: label }) : make("span", { className: "label", textContent: label });
-    if (help) name.title = help;
-    const undo = back ? make("button", { className: "back", textContent: "↺", title: `Back to ${back.text}`, onclick: back.run }) : make("span");
-    if (back) undo.setAttribute("aria-label", `${label}: back to ${back.text}`);
+    if (help && help !== label) name.dataset.tip = help;
+    const undo = back ? make("button", { className: "icon small back", type: "button", innerHTML: ICONS.back, onclick: back.run }) : make("span");
+    if (back) {
+      undo.setAttribute("aria-label", `${label}: back to ${back.text}`);
+      undo.dataset.tip = `Back to ${back.text}`;
+    }
     const node = make("div", { className: "row" }, name, control, undo);
     refreshers.push(() => {
       if (visible) node.hidden = !visible();
@@ -143,7 +158,7 @@ export function createPanels({ items, title, search, fields }, app) {
       ...limits[axis], unit: "", axis: color, name: `${label} ${name.toLowerCase()}, meters`,
       get: () => get()[axis], set: (value, dragging) => set(get().map((old, index) => (index === axis ? value : old)), dragging),
     }).box);
-    cells.forEach((cell, axis) => { cell.title = `${AXES[axis][0]}, in meters`; });
+    cells.forEach((cell, axis) => { cell.dataset.tip = `${AXES[axis][0]}, in meters`; });
     return row(label, make("div", { className: "vector" }, ...cells), { back, help: "Side, forward and height, in meters" });
   }
 
@@ -151,27 +166,21 @@ export function createPanels({ items, title, search, fields }, app) {
     start: () => vector("Location", START.map((key) => settings[key]), () => START.map((key) => values()[key]),
       (spot, dragging) => app.set(Object.fromEntries(START.map((key, axis) => [key, spot[axis]])), dragging),
       { text: "0, 0, 10", needed: () => START.some((key) => values()[key] !== settings[key].default), run: () => app.set(Object.fromEntries(START.map((key) => [key, settings[key].default]))) }),
-    frame: () => {
-      const spots = [["right", "top"], ["left", "top"], ["left", "bottom"], ["right", "bottom"]];
-      const buttons = ON_SCREEN.map((motor) => {
-        const button = make("button", { onclick: () => app.toggleMotor(motor) });
-        spots[motor].forEach((edge) => { button.style[edge] = 0; });
-        refreshers.push(() => {
-          const breaks = values()[`${MOTOR_KEYS[motor]}_state`] === "Breaks";
-          button.textContent = `${MOTOR_NAMES[motor]}${breaks ? " breaks" : ""}`;
-          button.setAttribute("aria-pressed", breaks);
-        });
-        return button;
+    picker: () => {
+      const all = (state) => () => app.set(Object.fromEntries(MOTOR_KEYS.map((key) => [`${key}_state`, state])));
+      const [repair, destroy] = [make("button", { textContent: "Repair all", onclick: all("Works") }), make("button", { textContent: "Break all", onclick: all("Breaks") })];
+      refreshers.push(() => {
+        const broken = MOTOR_KEYS.filter((key) => values()[`${key}_state`] === "Breaks").length;
+        [repair.disabled, destroy.disabled] = [broken === 0, broken === 4];
       });
-      const set = (state) => () => app.set(Object.fromEntries(MOTOR_KEYS.map((key) => [`${key}_state`, state])));
-      return make("div", {}, make("div", { className: "frame" }, ...buttons),
-        make("div", { className: "actions" }, make("button", { textContent: "Break all", onclick: set("Breaks") }), make("button", { textContent: "Repair all", onclick: set("Works") })));
+      return make("div", {}, picker.element, make("div", { className: "actions" }, repair, destroy));
     },
     accent: () => {
       const swatches = Object.entries(app.accents).map(([name, color]) => {
-        const button = make("button", { title: name, onclick: () => app.setLook({ accent: name }) });
+        const button = make("button", { type: "button", onclick: () => app.setLook({ accent: name }) });
         button.style.setProperty("--swatch", color);
         button.setAttribute("aria-label", `${name} accents`);
+        button.dataset.tip = name;
         refreshers.push(() => button.setAttribute("aria-pressed", app.look.accent === name));
         return button;
       });
@@ -211,7 +220,7 @@ export function createPanels({ items, title, search, fields }, app) {
       () => make("div", { className: "actions" },
         make("button", { textContent: "Earlier", disabled: index === 0, onclick: () => app.reorderArea(index, index - 1) }),
         make("button", { textContent: "Later", disabled: index >= values().route.length - 1, onclick: () => app.reorderArea(index, index + 1) }),
-        make("button", { textContent: "Delete area", title: "Delete", onclick: () => app.removeArea(index) })),
+        make("button", { textContent: "Delete area", onclick: () => app.removeArea(index) })),
     ]]];
   }
 
@@ -225,28 +234,48 @@ export function createPanels({ items, title, search, fields }, app) {
 
   function outline() {
     const { kind, index } = app.selected;
-    const entry = (text, target, note = "", child = false) => {
-      const button = make("button", { className: child ? "item child" : "item", onclick: () => app.select(target) }, text);
+    const now = values();
+    const focused = items.contains(document.activeElement);
+    const entry = (group, text, target, note, children) => {
+      const { icon, tone } = GROUPS[group];
+      const button = make("button", { className: "item", type: "button", onclick: () => app.select(target) }, make("span", { className: "glyph", innerHTML: ICONS[target.kind === "area" ? "area" : icon] }), make("span", { className: "text", textContent: text }));
       if (note) button.append(make("small", { textContent: note }));
       button.setAttribute("aria-pressed", kind === target.kind && index === target.index);
-      return button;
+      const row = make("div", { className: target.index === undefined ? "branch" : "branch child" });
+      row.style.setProperty("--tone", tone);
+      if (children?.length) {
+        const twist = make("button", { className: "icon twist", type: "button", innerHTML: ICONS.down, onclick: () => { if (!folded.delete(group)) folded.add(group); outline(); } });
+        twist.setAttribute("aria-expanded", !folded.has(group));
+        twist.setAttribute("aria-label", `${text} list`);
+        row.append(twist);
+      }
+      row.append(button);
+      return [row, ...(folded.has(group) ? [] : children || [])];
     };
-    const now = values();
     const state = (motor) => {
       if (now[`${MOTOR_KEYS[motor]}_state`] === "Breaks") return `Breaks at ${now.failure_time} s`;
       return now[`${MOTOR_KEYS[motor]}_wear`] ? `${now[`${MOTOR_KEYS[motor]}_wear`]}% worn` : "";
     };
-    const focused = items.contains(document.activeElement);
+    const broken = MOTOR_KEYS.filter((key) => now[`${key}_state`] === "Breaks").length;
     items.replaceChildren(
-      entry("Drone", { kind: "drone" }),
-      ...ON_SCREEN.map((motor) => entry(`${MOTOR_NAMES[motor]} motor`, { kind: "motor", index: motor }, state(motor), true)),
-      entry("Pilot", { kind: "pilot" }, now.mode === "Fixed power" ? now.mode : now.told === "Told which motor" ? "Recovery autopilot" : "Autopilot"),
-      entry("Route", { kind: "route" }, now.route.length ? `${now.route.length} area${now.route.length > 1 ? "s" : ""}` : "Hold place"),
-      ...now.route.map((area, at) => entry(`Area ${at + 1}`, { kind: "area", index: at }, `${area[2]} m high`, true)),
-      entry("Wind", { kind: "wind" }, now.wind || now.sudden ? `${now.wind} m/s${now.sudden ? " and a gust" : ""}` : "Off"),
-      entry("Wear", { kind: "wear" }, now.wear_speed ? `${now.wear_speed} h/s` : "Off"),
+      ...entry("drone", "Drone", { kind: "drone" }, `${now.mass} kg`),
+      ...entry("motors", "Motors", { kind: "motors" }, broken ? `${broken} of 4 break` : "All work", ON_SCREEN.flatMap((motor) => entry("motors", MOTOR_NAMES[motor], { kind: "motor", index: motor }, state(motor)))),
+      ...entry("pilot", "Pilot", { kind: "pilot" }, now.mode === "Fixed power" ? now.mode : now.told === "Told which motor" ? "Recovery autopilot" : "Autopilot"),
+      ...entry("route", "Route", { kind: "route" }, now.route.length ? `${now.route.length} area${now.route.length > 1 ? "s" : ""}` : "Hold place", now.route.flatMap((area, at) => entry("route", `Area ${at + 1}`, { kind: "area", index: at }, `${area[2]} m high`))),
+      ...entry("wind", "Wind", { kind: "wind" }, now.wind || now.sudden ? `${now.wind} m/s${now.sudden ? " and a gust" : ""}` : "Off"),
+      ...entry("wear", "Wear", { kind: "wear" }, now.wear_speed ? `${now.wear_speed} h/s` : "Off"),
+      ...entry("look", "Look", { kind: "look" }, app.look.accent),
     );
-    if (focused) items.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+    const chosen = `${kind} ${index}`;
+    if (shownChoice !== chosen) items.querySelector('.item[aria-pressed="true"]')?.scrollIntoView({ block: "nearest" });
+    shownChoice = chosen;
+    if (focused) items.querySelector('.item[aria-pressed="true"]')?.focus({ preventScroll: true });
+    const active = { wind: now.wind || now.sudden, wear: now.wear_speed, motors: broken, route: now.route.length };
+    [...groups.children].forEach((button) => {
+      const { group } = button.dataset;
+      button.setAttribute("aria-pressed", app.sideOpen() && groupOf(kind) === group);
+      button.classList.toggle("active", Boolean(active[group]));
+    });
   }
 
   function refresh() {
@@ -257,11 +286,13 @@ export function createPanels({ items, title, search, fields }, app) {
     if (key !== shown) {
       shown = key;
       refreshers = [];
-      const names = { drone: "Drone", pilot: "Pilot", route: "Route", wind: "Wind", wear: "Wear", motor: `${MOTOR_NAMES[index]} motor`, area: `Area ${index + 1}` };
-      title.textContent = query ? "Search results" : names[kind];
+      const names = { motor: `${MOTOR_NAMES[index]} motor`, area: `Area ${index + 1}` };
+      const { name: groupName, icon, tone } = GROUPS[groupOf(kind)];
+      details.style.setProperty("--tone", tone);
+      title.replaceChildren(make("span", { className: "glyph", innerHTML: ICONS[kind === "area" ? "area" : icon] }), query ? "Results" : names[kind] || groupName);
       const sheet = query ? found(query) : kind === "motor" ? motorSheet(index) : kind === "area" ? areaSheet(index) : SHEETS[kind];
       const sections = sheet.map(([name, rows]) => {
-        const section = make("details", { open: !closed.has(name) }, make("summary", { textContent: name }),
+        const section = make("details", { open: !closed.has(name) }, make("summary", { innerHTML: ICONS.down }, name),
           ...rows.map((entry) => (typeof entry === "function" ? entry() : special[entry] ? special[entry]() : setting(entry))));
         section.ontoggle = () => (section.open ? closed.delete(name) : closed.add(name));
         return section;
@@ -272,12 +303,22 @@ export function createPanels({ items, title, search, fields }, app) {
     refreshers.forEach((update) => update());
   }
 
+  groups.replaceChildren(...Object.entries(GROUPS).map(([group, { name, icon, tone }]) => {
+    const button = make("button", { className: "icon", type: "button", innerHTML: ICONS[icon], onclick: () => app.openGroup(group) });
+    button.dataset.group = group;
+    button.dataset.tip = name;
+    button.setAttribute("aria-label", name);
+    button.style.setProperty("--tone", tone);
+    return button;
+  }));
+
   search.oninput = refresh;
   search.onkeydown = (event) => { if (event.key === "Escape") { search.value = ""; refresh(); event.stopPropagation(); } };
 
   return {
     setup(list) { settings = Object.fromEntries(list.map((item) => [item.key, item])); },
     refresh,
+    picture: (state) => picker.update(state),
     clearSearch() { search.value = ""; },
   };
 }

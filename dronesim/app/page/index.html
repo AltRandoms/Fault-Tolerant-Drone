@@ -9,47 +9,61 @@
 </head>
 <body>
 <header id="toolbar">
-<label class="scenario">Scenario <select id="scenario"></select></label>
-<span class="gap"></span>
+<label class="scenario"><span>Scenario</span><select id="scenario"></select></label>
+<div class="middle">
 <div class="cluster" role="group" aria-label="Tools">
-<button id="tool-select" title="Select and move (1)"><svg viewBox="0 0 16 16"><path d="M3 1.5 13 8l-4.4 1L6.5 13.5z"/></svg>Select</button>
-<button id="tool-area" title="Click or drag in the scene to add an area (2)"><svg viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.6" d="M8 2.2a5.8 5.8 0 1 0 0 11.6A5.8 5.8 0 0 0 8 2.2M8 5.5v5M5.5 8h5"/></svg>Add area</button>
+<button id="tool-select" data-icon="select" data-tip="Select and move" data-keys="1"><span>Select</span></button>
+<button id="tool-area" data-icon="area" data-tip="Click or drag in the scene to add an area" data-keys="2"><span>Add area</span></button>
 </div>
 <div class="cluster" role="group" aria-label="Flight">
-<button id="play" class="play" title="Play or pause (Space)"><svg viewBox="0 0 16 16"><path id="play-icon" d="M4 2.5v11l9-5.5z"/></svg><span id="play-word">Play</span></button>
-<button id="stop" title="Back to the start (Esc)"><svg viewBox="0 0 16 16"><path d="M3.5 3.5h9v9h-9z"/></svg>Stop</button>
+<button id="play" class="primary" data-icon="play" data-tip="Play or pause" data-keys="Space"><span id="play-word">Play</span></button>
+<button id="stop" class="icon" data-icon="stop" data-tip="Go back to the start" data-keys="Esc" aria-label="Go back to the start"></button>
 <select id="pace" aria-label="Playback speed"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
 </div>
-<span class="gap"></span>
-<div class="cluster" role="group" aria-label="View">
-<button id="follow" title="Keep the camera with the drone">Follow</button>
-<button id="focus" title="Zoom to what is selected (F)">Focus</button>
-<button id="overview" title="Fit the whole flight (Home)">Show all</button>
 </div>
-<div class="cluster" role="group" aria-label="Edit">
-<button id="undo" title="Undo the last change (Ctrl+Z)">Undo</button>
-<button id="reset" title="Put every setting back">Reset</button>
+<div class="cluster ends" role="group" aria-label="View and edit">
+<button id="follow" class="icon" data-icon="follow" data-tip="Keep the camera with the drone" aria-label="Keep the camera with the drone"></button>
+<button id="focus" class="icon" data-icon="focus" data-tip="Zoom to the selection" data-keys="F" aria-label="Zoom to the selection"></button>
+<button id="overview" class="icon" data-icon="overview" data-tip="Show the whole flight" data-keys="Home" aria-label="Show the whole flight"></button>
+<button id="undo" class="icon" data-icon="undo" data-tip="Undo the last change" data-keys="Ctrl+Z" aria-label="Undo the last change"></button>
+<button id="reset" data-tip="Put every setting back"><span>Reset</span></button>
 </div>
 </header>
-<main>
+<div id="work">
 <section id="stage" aria-label="Scene">
-<canvas id="scene" tabindex="0" role="img" aria-label="3D view of the drone and its route. Live data beside it lists the numbers."></canvas>
+<canvas id="scene" tabindex="0" role="img" aria-label="3D view of the drone and its route. Live data lists the numbers."></canvas>
 <canvas id="labels" aria-hidden="true"></canvas>
 <div id="data"></div>
 <p id="hint"></p>
 </section>
 <section id="flight" aria-label="Flight">
-<div class="summary"><strong id="status" role="status"></strong><span id="note"></span></div>
-<div class="graph"><div class="graph-side"><label for="metric">Graph</label><select id="metric"></select><span id="clock"></span></div>
-<canvas id="timeline" tabindex="0" role="slider" aria-label="Flight time" aria-valuemin="0"></canvas></div>
+<div id="graph-handle" class="handle flat" role="separator" aria-orientation="horizontal" aria-label="Graph height" tabindex="0"></div>
+<div class="summary">
+<i id="lamp"></i><strong id="status" role="status"></strong><span id="note"></span>
+<label class="metric"><span>Graph</span><select id="metric"></select></label>
+<span id="clock"></span>
+<button id="graph-toggle" class="icon small turns" data-icon="down" data-tip="Show or hide the graph" aria-label="Graph"></button>
+</div>
+<canvas id="timeline" tabindex="0" role="slider" aria-label="Flight time" aria-valuemin="0"></canvas>
 </section>
-</main>
-<aside>
-<section id="outliner" aria-label="Outliner"><h2>Outliner</h2><div id="items"></div></section>
-<section id="details" aria-label="Details"><h2 id="details-title">Details</h2>
-<input id="search" type="search" placeholder="Search every setting" aria-label="Search every setting">
-<div id="fields"></div></section>
+<aside id="side" aria-label="Settings">
+<div id="side-handle" class="handle upright" role="separator" aria-orientation="vertical" aria-label="Sidebar width" tabindex="0"></div>
+<section id="outliner" aria-label="Outliner">
+<div class="heading"><h2>Outliner</h2><button id="outliner-toggle" class="icon small turns" data-icon="down" data-tip="Show or hide the outliner" aria-label="Outliner"></button></div>
+<div id="items"></div>
+</section>
+<section id="details" aria-label="Details">
+<div id="outliner-handle" class="handle flat" role="separator" aria-orientation="horizontal" aria-label="Outliner height" tabindex="0"></div>
+<div class="heading"><h2 id="details-title"></h2><input id="search" type="search" placeholder="Search settings" aria-label="Search settings"></div>
+<div id="fields"></div>
+</section>
 </aside>
+<nav id="rail" aria-label="Settings groups">
+<div id="groups"></div>
+<button id="side-toggle" class="icon" data-icon="panel" data-tip="Show or hide the sidebar" data-keys="S" aria-label="Sidebar"></button>
+</nav>
+</div>
+<div id="tip" role="tooltip"></div>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

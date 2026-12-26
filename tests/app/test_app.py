@@ -24,7 +24,10 @@ from dronesim.engine.wear import remaining_lift
 from dronesim.lessons import replay
 
 
-SCRIPTS = ("/app.js", "/drone.js", "/panels.js", "/renderer.js", "/timeline.js", "/viewport.js")
+SCRIPTS = (
+    *("/app.js", "/data.js", "/drone.js", "/icons.js", "/layout.js", "/model.js"),
+    *("/panels.js", "/picker.js", "/renderer.js", "/timeline.js", "/viewport.js"),
+)
 
 
 @pytest.fixture(scope="module")

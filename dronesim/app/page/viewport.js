@@ -1,4 +1,5 @@
-import { BLADE_HEIGHT, BLADE_REACH, FEET, MOTOR_NAMES, MOTOR_PLACES, PARTS } from "/drone.js";
+import { BLADE_HEIGHT, FEET, MOTOR_NAMES, MOTOR_PLACES } from "/drone.js";
+import { add, createModel, paintsFor, spun, turn } from "/model.js";
 import { createRenderer, flatten, hexColor, multiply, place, stretch } from "/renderer.js";
 
 const VIEW_ANGLE = (42 * Math.PI) / 180;
@@ -6,20 +7,18 @@ const LEVEL = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 const AXIS_COLORS = [[0.93, 0.27, 0.25], [0.42, 0.78, 0.25], [0.27, 0.53, 0.98]];
 const AREA = [0.96, 0.72, 0.1];
 const PICKED = [1, 0.62, 0.1];
-const TURN_WAYS = [1, -1, 1, -1];
+const GLIDE = 200;
 const EDGE = 20;
 const GRAVITY = 9.81;
 const PIECE_LIFE = 6;
 const AREA_HALF = 1;
 const NEW_RADIUS = 2;
 
-const add = (a, b, share = 1) => a.map((value, index) => value + b[index] * share);
 const minus = (a, b) => add(a, b, -1);
 const dot = (a, b) => a.reduce((sum, value, index) => sum + value * b[index], 0);
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const unit = (a) => a.map((value) => value / (Math.hypot(...a) || 1));
 const limit = (value, low, high) => Math.min(high, Math.max(low, value));
-const turn = (axes, point) => axes.map((row) => dot(row, point));
 
 function arrowMesh(axis) {
   const steps = 16;
@@ -62,7 +61,7 @@ export function createViewport(canvas, labels, actions) {
   const renderer = createRenderer(canvas);
   if (!renderer) return null;
   const pen = labels.getContext("2d");
-  const meshes = Object.fromEntries(Object.entries(PARTS).map(([name, numbers]) => [name, renderer.mesh(numbers)]));
+  const model = createModel(renderer);
   const arrows = [0, 1, 2].map((axis) => renderer.mesh(arrowMesh(axis)));
   const disc = renderer.mesh(discMesh());
   const wall = renderer.mesh(wallMesh());
@@ -73,8 +72,17 @@ export function createViewport(canvas, labels, actions) {
   let hover = null;
   let ghost = null;
   let dirty = true;
+  const covered = { from: [0, 0], to: [0, 0], since: -GLIDE };
+
+  function hidden() {
+    const share = limit((performance.now() - covered.since) / GLIDE, 0, 1);
+    const eased = 1 - (1 - share) ** 3;
+    if (share < 1) dirty = true;
+    return covered.from.map((value, axis) => value + (covered.to[axis] - value) * eased);
+  }
 
   function aim() {
+    const [edge, bottom] = hidden();
     const level = Math.cos(camera.pitch);
     const eye = [
       camera.middle[0] + camera.distance * Math.sin(camera.yaw) * level,
@@ -90,29 +98,37 @@ export function createViewport(canvas, labels, actions) {
       -dot(right, eye), -dot(up, eye), -dot(back, eye), 1,
     ]);
     const tall = 1 / Math.tan(VIEW_ANGLE / 2);
-    const shape = canvas.clientWidth / Math.max(1, canvas.clientHeight);
+    const [wide, high] = [canvas.clientWidth, Math.max(1, canvas.clientHeight)];
+    const [seenWide, seenHigh] = [Math.max(80, wide - edge), Math.max(80, high - bottom)];
+    const reach = (tall * seenHigh) / 2;
+    const [stretchX, stretchY] = [(2 * reach) / wide, (2 * reach) / high];
+    const [slideX, slideY] = [seenWide / wide - 1, 1 - seenHigh / high];
     const [near, far] = [Math.max(0.03, camera.distance * 0.02), 600];
-    const flat = new Float32Array([tall / shape, 0, 0, 0, 0, tall, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, (2 * far * near) / (near - far), 0]);
-    lens = { eye, ahead, right, up, tall, shape, matrix: multiply(flat, look) };
+    const flat = new Float32Array([stretchX, 0, 0, 0, 0, stretchY, 0, 0, -slideX, -slideY, (far + near) / (near - far), -1, 0, 0, (2 * far * near) / (near - far), 0]);
+    lens = {
+      eye, ahead, right, up, reach, center: [seenWide / 2, seenHigh / 2], matrix: multiply(flat, look),
+      rays: new Float32Array([
+        ...right.map((value) => value / stretchX), ...up.map((value) => value / stretchY),
+        ...ahead.map((value, axis) => value - (right[axis] * slideX) / stretchX - (up[axis] * slideY) / stretchY),
+      ]),
+    };
   }
 
   function onScreen(point) {
     const away = minus(point, lens.eye);
     const depth = dot(away, lens.ahead);
     if (depth < 0.05) return null;
-    const half = canvas.clientHeight / 2;
     return [
-      canvas.clientWidth / 2 + (dot(away, lens.right) * lens.tall * half) / depth,
-      half - (dot(away, lens.up) * lens.tall * half) / depth,
-      (lens.tall * half) / depth,
+      lens.center[0] + (dot(away, lens.right) * lens.reach) / depth,
+      lens.center[1] - (dot(away, lens.up) * lens.reach) / depth,
+      lens.reach / depth,
       depth,
     ];
   }
 
   function rayAt(x, y) {
-    const half = canvas.clientHeight / 2;
-    const side = (x - canvas.clientWidth / 2) / (half * lens.tall);
-    const up = (half - y) / (half * lens.tall);
+    const side = (x - lens.center[0]) / lens.reach;
+    const up = (lens.center[1] - y) / lens.reach;
     return unit(add(add(lens.ahead, lens.right, side), lens.up, up));
   }
 
@@ -362,45 +378,6 @@ export function createViewport(canvas, labels, actions) {
     }
   }
 
-  function motorAxes(axes, angle) {
-    const [c, s] = [Math.cos(angle), Math.sin(angle)];
-    return axes.map(([x, y, z]) => [x * c + y * s, y * c - x * s, z]);
-  }
-
-  function droneParts(drone, middle) {
-    const scale = scene.look.size;
-    const parts = [{ mesh: meshes.body, model: place(drone.axes, middle, scale) }];
-    MOTOR_PLACES.forEach(([x, y], motor) => {
-      const spot = add(middle, turn(drone.axes, [x, y, 0]), scale);
-      const broken = drone.failed.includes(motor);
-      parts.push({ mesh: meshes.pod, model: place(drone.axes, spot, scale), motor });
-      parts.push({ mesh: meshes.motor, model: place(drone.axes, spot, scale), motor, burnt: broken ? 0.94 : 0 });
-      if (broken || drone.snapped.includes(motor)) return;
-      const wear = drone.wear ? Math.min(1, drone.wear[motor]) : 0;
-      const wobble = wear > 0.5 ? (wear - 0.5) * 0.12 * Math.sin(drone.turns[motor] * 3) : 0;
-      const angle = motor * 0.8 + TURN_WAYS[motor] * drone.turns[motor];
-      parts.push({ mesh: meshes.hub, model: place(drone.axes, spot, scale), motor });
-      const high = add(spot, turn(drone.axes, [0, 0, BLADE_HEIGHT]), scale);
-      [0, 1].forEach((half) => {
-        const axes = motorAxes(drone.axes, angle + half * Math.PI);
-        const bent = axes.map(([a, b, c]) => [(a + c * wobble) * (1 - 0.22 * wear * (half ? 1 : 0.6)), b, c]);
-        parts.push({ mesh: TURN_WAYS[motor] > 0 ? meshes.bladeLeft : meshes.bladeRight, model: place(bent, high, scale), motor, burnt: 0.72 * wear, blade: true });
-      });
-    });
-    return parts;
-  }
-
-  function drawBlur(drone, middle) {
-    const scale = scene.look.size;
-    MOTOR_PLACES.forEach(([x, y], motor) => {
-      if (drone.failed.includes(motor) || drone.snapped.includes(motor)) return;
-      const speed = Math.sqrt(Math.max(0, drone.power[motor]));
-      if (speed < 0.05) return;
-      const high = add(middle, turn(drone.axes, [x, y, BLADE_HEIGHT]), scale);
-      renderer.draw(disc, place(drone.axes, high, scale * BLADE_REACH), { color: [0.9, 0.92, 0.95, 0.04 + 0.13 * speed], side: "both" });
-    });
-  }
-
   function drawPieces(drone) {
     const scale = scene.look.size;
     drone.breaks.forEach(({ motor, age, from }) => {
@@ -415,8 +392,8 @@ export function createViewport(canvas, labels, actions) {
         const spot = [origin[0] + speed[0] * time, origin[1] + speed[1] * time, Math.max(0.012, origin[2] + speed[2] * time - (GRAVITY * time * time) / 2)];
         const angle = (9 + 3 * half + motor) * time;
         const flip = age < landing ? angle * 0.7 : 0;
-        const tipped = motorAxes([[1, 0, 0], [0, Math.cos(flip), -Math.sin(flip)], [0, Math.sin(flip), Math.cos(flip)]], angle);
-        renderer.draw(TURN_WAYS[motor] > 0 ? meshes.bladeLeft : meshes.bladeRight, place(tipped, spot, scale * Math.min(1, (PIECE_LIFE - age) * 2)));
+        const tipped = spun([[1, 0, 0], [0, Math.cos(flip), -Math.sin(flip)], [0, Math.sin(flip), Math.cos(flip)]], angle);
+        renderer.draw(model.blade(motor), place(tipped, spot, scale * Math.min(1, (PIECE_LIFE - age) * 2)));
       });
     });
   }
@@ -438,7 +415,7 @@ export function createViewport(canvas, labels, actions) {
     if (labels.width !== wide || labels.height !== tall) Object.assign(labels, { width: wide, height: tall });
     pen.setTransform(ratio, 0, 0, ratio, 0, 0);
     pen.clearRect(0, 0, width, height);
-    pen.font = '600 12px "Segoe UI", Roboto, system-ui, sans-serif';
+    pen.font = '600 12px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
     pen.textAlign = "center";
     pen.textBaseline = "middle";
     const write = (text, at, color, dy = 0) => {
@@ -451,10 +428,10 @@ export function createViewport(canvas, labels, actions) {
     };
     scene.areas.forEach(([side, forward, level], index) => {
       const picked = scene.selected.kind === "area" && scene.selected.index === index;
-      pen.font = '600 14px "Segoe UI", Roboto, system-ui, sans-serif';
+      pen.font = '600 14px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
       write(String(index + 1), onScreen([side, forward, level]), picked ? "#ffb52e" : "#f5b81a", picked ? 16 : 0);
     });
-    pen.font = '600 12px "Segoe UI", Roboto, system-ui, sans-serif';
+    pen.font = '600 12px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
     if (ghost) write(`${ghost[2].toFixed(1)} m high, ${ghost[3].toFixed(1)} m radius`, onScreen(ghost), "#ffb52e", -16);
     scene.events.forEach(({ text, spot }) => {
       const at = onScreen(spot);
@@ -475,7 +452,7 @@ export function createViewport(canvas, labels, actions) {
     }
     [-20, -10, 0, 10, 20].forEach((mark) => {
       const at = onScreen([mark, -EDGE, 0]);
-      if (at && at[2] > 9) { pen.font = '11px "Segoe UI", Roboto, system-ui, sans-serif'; write(`${mark} m`, at, "#9a9a9a", 14); }
+      if (at && at[2] > 9) { pen.font = '12px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif'; write(`${mark} m`, at, "#8fa9c4", 14); }
     });
   }
 
@@ -484,28 +461,28 @@ export function createViewport(canvas, labels, actions) {
     const { drone, accent, selected } = scene;
     const scale = scene.look.size;
     const middle = posed(drone);
-    renderer.begin(lens.matrix, lens.eye, camera.middle);
-    renderer.paints([[0.93, 0.935, 0.94], accent, [0.13, 0.135, 0.145], [0.035, 0.045, 0.06], [0.56, 0.57, 0.59]]);
-    const parts = droneParts(drone, middle);
+    renderer.begin(lens.matrix, lens.eye, { middle: camera.middle, lens: lens.rays });
+    renderer.paints(paintsFor(accent));
+    const parts = model.parts(drone, middle, scale);
     renderer.once(true);
-    parts.forEach(({ mesh, model }) => renderer.draw(mesh, multiply(flatten, model), { color: [0, 0, 0, 0.5], side: "both" }));
+    parts.forEach(({ mesh, model: pose }) => renderer.draw(mesh, multiply(flatten, pose), { color: [0, 0, 0, 0.5], side: "both" }));
     renderer.once(false);
     renderer.depth(true);
     const strokes = [];
     const outline = 2 / (onScreen(middle)?.[2] || 100);
     const picked = ({ motor, blade }) => !blade && (selected.kind === "drone" ? scene.editable : selected.kind === "motor" && selected.index === motor);
-    parts.filter((part) => !picked(part)).forEach(({ mesh, model, burnt }) => renderer.draw(mesh, model, { burnt }));
+    parts.filter((part) => !picked(part)).forEach(({ mesh, model: pose, burnt }) => renderer.draw(mesh, pose, { burnt }));
     renderer.mark(true);
-    parts.filter(picked).forEach(({ mesh, model, burnt }) => renderer.draw(mesh, model, { burnt }));
+    parts.filter(picked).forEach(({ mesh, model: pose, burnt }) => renderer.draw(mesh, pose, { burnt }));
     renderer.once(true);
-    parts.filter(picked).forEach(({ mesh, model }) => renderer.draw(mesh, model, { color: [...PICKED, 1], push: outline, side: "back" }));
+    parts.filter(picked).forEach(({ mesh, model: pose }) => renderer.draw(mesh, pose, { color: [...PICKED, 1], push: outline, side: "back" }));
     renderer.once(false);
     drawPieces(drone);
     strokes.push([[middle[0], middle[1], 0], middle, [1, 1, 1, 0.2], 1]);
     drawPath(strokes);
     drawAreas(strokes);
     renderer.lines(strokes);
-    drawBlur(drone, middle);
+    model.blur(drone, middle, scale, disc);
     const air = [];
     drawWind(air);
     renderer.lines(air);
@@ -516,6 +493,12 @@ export function createViewport(canvas, labels, actions) {
 
   return {
     get camera() { return camera; },
+    cover(right, bottom, glide = true) {
+      covered.from = glide ? hidden() : [right, bottom];
+      covered.to = [right, bottom];
+      covered.since = performance.now() - (glide ? 0 : GLIDE);
+      dirty = true;
+    },
     get busy() { return Boolean(grab); },
     update(next, follow) {
       if (scene && follow) camera.middle = add(camera.middle, minus(next.drone.spot, scene.drone.spot));

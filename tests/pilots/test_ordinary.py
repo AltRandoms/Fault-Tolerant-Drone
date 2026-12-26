@@ -17,6 +17,15 @@ def test_flies_to_a_target_and_faces_the_same_way():
     assert flight.turning[-1, 0].abs().max() < 0.01
 
 
+@pytest.mark.parametrize("place", [(12, 0, 10), (-9, 9, 10), (0, -12, 10)])
+def test_can_point_its_front_where_it_flies(place):
+    flight = fly([Drone()], [Start()], pid_autopilot(Drone(), place, face_travel=True), 10)
+    ahead = body_axes(flight.attitude[-1])[0, :, 1].tolist()
+    far = math.hypot(*place[:2])
+    assert ahead == pytest.approx([place[0] / far, place[1] / far, 0], abs=0.15)
+    assert flight.position[-1, 0].tolist() == pytest.approx(place, abs=0.1)
+
+
 def test_recovers_from_a_steep_lean_in_any_direction():
     for axis in ((1, 0, 0), (0, 1, 0), (0.6, -0.8, 0)):
         half = math.radians(80) / 2
