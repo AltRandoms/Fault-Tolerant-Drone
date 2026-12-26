@@ -1,5 +1,5 @@
-import { ICONS } from "/icons.js";
-import { make } from "/panels.js";
+import { ICONS } from "/panels/icons.js";
+import { make } from "/panels/settings.js";
 
 const GROUPS = {
   "Fly": ["Hover", "Fly a route", "Land", "Start tilted", "Turn on the spot", "Spinning top"],
@@ -60,7 +60,10 @@ export function createMenu({ root, button, name, help }, { useScenario, reset, s
   const restart = (make("button", { type: "button", className: "menu-reset", textContent: "Reset flight", onclick: () => { root.hidePopover(); reset(); } }));
   root.replaceChildren(side, body, restart);
   panes.View.append(...views.map(action), ...switches.view.map(toggle));
-  panes.Accessibility.append(...switches.comfort.map(toggle));
+  panes.Accessibility.append(
+    make("section", {}, make("h3", { textContent: "Reading" }), ...switches.comfort.map(toggle)),
+    make("section", {}, make("h3", { textContent: "Effects" }), ...switches.effects.map(toggle)),
+  );
   panes.Help.append(help.content.cloneNode(true));
 
   side.onkeydown = (event) => {

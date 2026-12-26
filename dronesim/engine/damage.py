@@ -1,6 +1,7 @@
 import torch
 
-GRAVITY = 9.81
+from dronesim.engine.typical_drone import GRAVITY
+
 MOST_HOVER_POWER = 0.9
 TWO_MOTOR_COST = 1.05
 THREE_MOTOR_COST = 0.74

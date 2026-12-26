@@ -3,8 +3,6 @@ import math
 import pytest
 import torch
 
-from dronesim.lessons.two_d import drone as flat_drone
-from dronesim.lessons.up_and_down import drone as vertical_drone
 from dronesim.engine.drone import GRAVITY, Drone, Failure, FullPhysics, Start, body_axes, fly
 
 NO_AIRFLOW = {"climb_loss": 0, "propeller_drag": 0}
@@ -70,43 +68,6 @@ def test_matches_the_published_hover_after_losing_one_motor():
     thrust = acceleration[0, 2] + GRAVITY
     assert (thrust * upward[2]).item() == pytest.approx(GRAVITY, rel=0.01)
     assert turning_change.abs().max().item() < 3
-
-
-def test_level_flight_matches_the_up_and_down_drone():
-    drone = Drone()
-    power = [0.5] * 4
-    full = fly([drone], [Start(velocity=(0, 0, -3))], constant(power), 3)
-    simple = vertical_drone.Drone(
-        mass=drone.mass,
-        max_motor_thrust=drone.max_motor_thrust,
-        drag_area=drone.drag_areas[2],
-        climb_loss=drone.climb_loss,
-    )
-    vertical = vertical_drone.fly([simple], [10], [-3], constant(power), 3)
-    assert torch.allclose(full.position[:, 0, 2], vertical.height[:, 0])
-    assert torch.allclose(full.turning, torch.zeros_like(full.turning))
-
-
-def test_tilting_sideways_matches_the_2d_drone():
-    drone = Drone(spin_drag=(0, 0, 0))
-    flat = flat_drone.Drone(
-        mass=drone.mass,
-        max_motor_thrust=drone.max_motor_thrust,
-        motor_offset=drone.motor_places[0][0],
-        tilt_inertia=drone.inertia[1],
-        side_drag_area=drone.drag_areas[0],
-        top_drag_area=drone.drag_areas[2],
-        tilt_drag=0,
-        climb_loss=drone.climb_loss,
-        propeller_drag=drone.propeller_drag,
-    )
-    power = constant([0.45, 0.5, 0.5, 0.45])
-    full = fly([drone], [Start((0, 0, 30), (3, 0, 1), leaning(20))], power, 1.5)
-    simple = flat_drone.fly([flat], [flat_drone.Start(0, 30, 3, 1, math.radians(20))], power, 1.5)
-    assert torch.allclose(full.position[:, 0, 0], simple.side[:, 0], atol=1e-6)
-    assert torch.allclose(full.position[:, 0, 2], simple.height[:, 0], atol=1e-6)
-    assert torch.allclose(full.turning[:, 0, 1], simple.tilt_speed[:, 0], atol=1e-6)
-    assert full.position[:, 0, 1].abs().max() < 1e-9
 
 
 def test_free_tumbling_keeps_its_momentum_and_energy():

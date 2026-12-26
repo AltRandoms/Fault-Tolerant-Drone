@@ -1,5 +1,5 @@
-import { BLADE_HEIGHT, BLADE_REACH, MOTOR_PLACES, PARTS } from "/drone.js";
-import { place } from "/renderer.js";
+import { BLADE_HEIGHT, BLADE_REACH, MOTOR_PLACES, PARTS } from "/scene/drone.js";
+import { place } from "/scene/renderer.js";
 
 const TURN_WAYS = [1, -1, 1, -1];
 const across = (row, point) => row[0] * point[0] + row[1] * point[1] + row[2] * point[2];

@@ -259,6 +259,7 @@ kbd { margin-left: 8px; padding: 1px 5px; background: var(--field); border-radiu
 @media (max-width: 340px) {
   #toolbar { gap: 4px; padding: 0 4px; }
   .middle, .cluster { gap: 3px; }
+  #redo { display: none !important; }
   #pace { padding: 0 20px 0 7px; background-position: right 5px center; }
 }
 #side { container: side / inline-size; }

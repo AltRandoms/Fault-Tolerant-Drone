@@ -1,5 +1,5 @@
-import { MOTOR_NAMES } from "/drone.js";
-import { grown } from "/layout.js";
+import { MOTOR_NAMES } from "/scene/drone.js";
+import { grown } from "/panels/layout.js";
 
 export const MOTOR_COLORS = ["#f2b134", "#4da3ff", "#5fd38d", "#ea7fd0"];
 const ORDER = [1, 0, 2, 3];

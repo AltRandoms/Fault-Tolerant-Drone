@@ -1,6 +1,6 @@
-import { MOTOR_NAMES } from "/drone.js";
-import { ICONS, PICTURES } from "/icons.js";
-import { createPicker } from "/picker.js";
+import { MOTOR_NAMES } from "/scene/drone.js";
+import { ICONS, PICTURES } from "/panels/icons.js";
+import { createPicker } from "/panels/motors.js";
 
 export const MOTOR_KEYS = ["front_right", "front_left", "back_left", "back_right"];
 const ON_SCREEN = [1, 0, 2, 3];

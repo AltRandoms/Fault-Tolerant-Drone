@@ -1,7 +1,7 @@
-import { MOTOR_NAMES } from "/drone.js";
-import { ICONS } from "/icons.js";
-import { dragged, recall, remember } from "/layout.js";
-import { MOTOR_COLORS } from "/timeline.js";
+import { MOTOR_NAMES } from "/scene/drone.js";
+import { ICONS } from "/panels/icons.js";
+import { dragged, recall, remember } from "/panels/layout.js";
+import { MOTOR_COLORS } from "/panels/timeline.js";
 
 const SAVED = "drone-data";
 const WIDTHS = [184, 620];

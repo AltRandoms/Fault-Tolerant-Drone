@@ -1,6 +1,6 @@
-import { MOTOR_NAMES, MOTOR_PLACES } from "/drone.js";
-import { createModel, paintsFor } from "/model.js";
-import { createRenderer, multiply, stretch } from "/renderer.js";
+import { MOTOR_NAMES, MOTOR_PLACES } from "/scene/drone.js";
+import { createModel, paintsFor } from "/scene/model.js";
+import { createRenderer, multiply, stretch } from "/scene/renderer.js";
 
 const LEVEL = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 const EYE = [0, -0.34, 1.15];

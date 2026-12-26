@@ -8,24 +8,13 @@ from pathlib import Path
 
 import torch
 
-from dronesim.lessons.two_d.lab import LAB as FLAT_LAB
-from dronesim.app.flight_lab import LAB as FULL_LAB
-from dronesim.lessons.up_and_down.lab import LAB as VERTICAL_LAB
+from dronesim.app import sandbox, settings
 
-LABS = {lab.key: lab for lab in (FULL_LAB, FLAT_LAB, VERTICAL_LAB)}
 PORT = 8420
 PAGE = Path(__file__).parent / "page"
-PAGES = {
-    "/": ("index.html", "text/html; charset=utf-8"),
-    "/style.css": ("style.css", "text/css; charset=utf-8"),
-    **{
-        f"/{name}.js": (f"{name}.js", "text/javascript; charset=utf-8")
-        for name in (
-            *("app", "data", "drone", "icons", "layout", "menu", "model"),
-            *("panels", "picker", "renderer", "timeline", "viewport"),
-        )
-    },
-}
+KINDS = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
+PAGES = {f"/{file.relative_to(PAGE).as_posix()}": file for file in PAGE.rglob("*") if file.suffix in KINDS}
+PAGES["/"] = PAGES.pop("/index.html")
 
 
 class FlightDesk:
@@ -34,12 +23,11 @@ class FlightDesk:
         self.lock = threading.Lock()
         self.finished = OrderedDict()
 
-    def run(self, request):
-        lab, settings = LABS[request["lab"]], request["settings"]
-        key = json.dumps([lab.key, settings], sort_keys=True)
+    def run(self, values):
+        key = json.dumps(values, sort_keys=True)
         with self.lock:
             if key not in self.finished:
-                self.finished[key] = json.dumps(lab.run(settings)).encode()
+                self.finished[key] = json.dumps(sandbox.run(values)).encode()
             self.finished.move_to_end(key)
             if len(self.finished) > self.size:
                 self.finished.popitem(last=False)
@@ -69,11 +57,11 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if self.path == "/labs":
-            self.reply(200, json.dumps([lab.describe() for lab in LABS.values()]).encode())
+        if self.path == "/sandbox":
+            self.reply(200, json.dumps(settings.describe()).encode())
         elif self.path in PAGES:
-            name, kind = PAGES[self.path]
-            self.reply(200, (PAGE / name).read_bytes(), kind)
+            file = PAGES[self.path]
+            self.reply(200, file.read_bytes(), f"{KINDS[file.suffix]}; charset=utf-8")
         else:
             self.reply(404, b'{"error": "Not found"}')
 
@@ -84,8 +72,7 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", 0))
             if length < 0:
                 raise ValueError("Unknown request")
-            request = json.loads(self.rfile.read(length))
-            self.reply(200, DESK.run(request))
+            self.reply(200, DESK.run(json.loads(self.rfile.read(length))))
         except (AttributeError, KeyError, OverflowError, RecursionError, TypeError, ValueError) as problem:
             self.reply(400, json.dumps({"error": str(problem)}).encode())
 
@@ -114,7 +101,3 @@ def main():
         server.serve_forever()
     except KeyboardInterrupt:
         print("Stopped")
-
-
-if __name__ == "__main__":
-    main()

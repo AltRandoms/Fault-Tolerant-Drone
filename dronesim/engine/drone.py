@@ -3,17 +3,28 @@ from dataclasses import dataclass
 
 import torch
 
-from dronesim.engine import rk4
 from dronesim.engine.checks import check_flight, delay_steps
-from dronesim.engine.propellers import sideways_lift
 from dronesim.engine.sensors import Sensors, SensorField
-from dronesim.engine.typical_drone import HOVER_DRAFT
+from dronesim.engine.typical_drone import GRAVITY, HOVER_DRAFT
 from dronesim.engine.wear import REAL_TIME, Wear, remaining_lift, wear_per_hour
 from dronesim.engine.wind import Wind, WindField
 
-GRAVITY = 9.81
 AIR_DENSITY = 1.225
 STEADY_DESCENT = 0.005
+
+
+def rk4(motion, state, dt):
+    start = motion(state)
+    middle = motion(state + dt / 2 * start)
+    middle_again = motion(state + dt / 2 * middle)
+    end = motion(state + dt * middle_again)
+    return state + dt / 6 * (start + 2 * middle + 2 * middle_again + end)
+
+
+def sideways_lift(climb_loss, draft, blades, across_squared):
+    hover_draft = (draft * blades) ** 2
+    slowed = (across_squared**2 + 4 * hover_draft**2) ** 0.5 + across_squared + 1e-12
+    return climb_loss * blades * (draft * blades - hover_draft * (2 / slowed) ** 0.5)
 
 
 @dataclass(frozen=True)

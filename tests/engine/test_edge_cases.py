@@ -1,15 +1,10 @@
-import http.client
 import math
-import threading
 
 import pytest
 import torch
 
-from dronesim.app import server as app
-from dronesim.lessons.two_d import drone as flat_drone
 from dronesim.engine import drone as full_drone
-from dronesim.lessons.up_and_down import drone as vertical_drone
-from dronesim.engine.typical_drone import describe_power, max_motor_speed, motor_places, motor_thrust, spin_inertia, tilt_inertia
+from dronesim.engine.typical_drone import max_motor_speed, motor_places, motor_thrust, spin_inertia, tilt_inertia
 
 
 def constant(*power):
@@ -22,29 +17,19 @@ def full(start, control, duration, drone=full_drone.Drone(), **options):
 
 
 @pytest.mark.parametrize("height", [0, -1])
-def test_every_model_refuses_to_start_on_the_ground(height):
+def test_the_drone_refuses_to_start_on_the_ground(height):
     power = constant(1, 1, 1, 1)
-    with pytest.raises(ValueError, match="above the ground"):
-        vertical_drone.fly([vertical_drone.Drone()], [height], [0], power, 1)
-    with pytest.raises(ValueError, match="above the ground"):
-        flat_drone.fly([flat_drone.Drone()], [flat_drone.Start(height=height)], power, 1)
     with pytest.raises(ValueError, match="above the ground"):
         full({"position": (0, 0, height)}, power, 1)
 
 
-def test_every_model_asks_the_controller_once_per_step():
+def test_the_drone_asks_the_controller_once_per_step():
     calls = []
 
     def control(time, state):
         calls.append(time)
         return torch.full((1, 4), 0.5, dtype=torch.float64)
 
-    vertical_drone.fly([vertical_drone.Drone()], [10], [0], control, 0.1)
-    assert len(calls) == 21
-    calls.clear()
-    flat_drone.fly([flat_drone.Drone()], [flat_drone.Start()], control, 0.1)
-    assert len(calls) == 21
-    calls.clear()
     full({}, control, 0.1)
     assert len(calls) == 21
 
@@ -56,10 +41,8 @@ def test_instant_motors_report_their_new_speed():
         seen.append(state[0, -1].item())
         return torch.full((1, 4), 0.81 if time > 0.02 else 0.25, dtype=torch.float64)
 
-    vertical_drone.fly([vertical_drone.Drone(motor_delay=0)], [10], [0], control, 0.1)
-    flat_drone.fly([flat_drone.Drone(motor_delay=0)], [flat_drone.Start()], control, 0.1)
     flight = full({}, control, 0.1, full_drone.Drone(motor_delay=0))
-    assert [seen[20], seen[41], seen[62]] == pytest.approx([0.9] * 3)
+    assert seen[20] == pytest.approx(0.9)
     assert flight.motor_speed[-1, 0, 0].item() == pytest.approx(0.9)
 
 
@@ -124,40 +107,3 @@ def test_each_drone_needs_its_own_failure():
     drones, starts = [full_drone.Drone()] * 2, [full_drone.Start()] * 2
     with pytest.raises(ValueError, match="one"):
         full_drone.fly(drones, starts, constant(0, 0, 0, 0), 1, [full_drone.Failure((1,))])
-
-
-@pytest.mark.parametrize("start, target", [(10, 30), (1, 10), (10, 16)])
-def test_the_3d_autopilot_can_climb_a_long_way(start, target):
-    result = app.LABS["three_d"].run({"height": start, "route": [[4, 4, target, 1]]})
-    assert result["impactTime"] is None
-    assert result["height"][-1] == pytest.approx(target, abs=0.5)
-    assert max(result["tilt"]) < 45
-
-
-def test_slow_motors_matter_when_they_start_switched_off():
-    lab = app.LABS["up_and_down"]
-    quick, slow = (
-        lab.run({"motor_start": "Off", "delay": delay, "power": 60})["height"][400] for delay in (0.03, 0.4)
-    )
-    assert slow < quick - 0.2
-
-
-def test_the_power_note_mentions_the_remaining_motors():
-    assert "remaining 2 motors need at least 90%" in describe_power(0.78, 433, lost=2)
-    assert "can't hold it up" in describe_power(1.2, 433, lost=2)
-    assert "0.99" in describe_power(1.75, 433)
-
-
-@pytest.mark.parametrize(
-    "body", ['{"lab":"two_d","settings":{"mass":1' + "0" * 400 + "}}", "[" * 100000]
-)
-def test_the_app_answers_impossible_requests(body):
-    server = app.make_server(0)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        connection = http.client.HTTPConnection(*server.server_address, timeout=10)
-        connection.request("POST", "/run", body, {"Content-Type": "application/json"})
-        assert connection.getresponse().status == 400
-    finally:
-        server.shutdown()
-        server.server_close()

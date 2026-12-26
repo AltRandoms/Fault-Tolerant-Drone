@@ -1,24 +1,21 @@
-import { MOTOR_NAMES, propellerTurns } from "/drone.js";
-import { createData } from "/data.js";
-import { ICONS } from "/icons.js";
-import { calm, createLayout, recall, remember, startTooltips } from "/layout.js";
-import { createMenu } from "/menu.js";
-import { MOTOR_KEYS, createPanels, groupOf, make } from "/panels.js";
-import { hexColor } from "/renderer.js";
-import { METRICS, createTimeline } from "/timeline.js";
-import { createViewport } from "/viewport.js";
+import { airOf, between, eventsOf, frameOf, pathOf, settledAxes, snappedAt, spotAt } from "/flight.js";
+import { createData } from "/panels/data.js";
+import { ICONS } from "/panels/icons.js";
+import { calm, createLayout, recall, remember, startTooltips } from "/panels/layout.js";
+import { createMenu } from "/panels/menu.js";
+import { MOTOR_KEYS, createPanels, groupOf, make } from "/panels/settings.js";
+import { hexColor } from "/scene/renderer.js";
+import { METRICS, createTimeline } from "/panels/timeline.js";
+import { createViewport } from "/scene/viewport.js";
 
 const ACCENTS = { Red: "#e0312a", Blue: "#1f7fe8", Orange: "#f08a13", Green: "#25a65a" };
 const SAVED = "drone-sandbox";
 const COMFORT = "drone-comfort";
-const GROUND_ROUGHNESS = 0.0457;
-const SETTLE_TIME = 0.45;
-const PATH_POINTS = 1200;
 const element = (id) => document.getElementById(id);
 
 document.querySelectorAll("[data-icon]").forEach((node) => node.insertAdjacentHTML("afterbegin", ICONS[node.dataset.icon]));
 let layout = null;
-let lab = null;
+let sandbox = null;
 let result = null;
 let lastPath = null;
 let clock = 0;
@@ -38,8 +35,8 @@ let notice = "";
 let waitingLong = false;
 let drift = [0, 0, 0];
 const comfort = { calm: false, strong: false, large: false };
+const effects = { wind: true, path: true, blur: true, pieces: true };
 const loose = new Map();
-const caches = new WeakMap();
 
 const app = {
   values: {},
@@ -73,7 +70,7 @@ const app = {
     settled = now;
     lastPath = null;
     save();
-    element("undo").disabled = false;
+    showHistory();
   },
   setLook(changes) {
     app.look = { ...app.look, ...changes };
@@ -180,11 +177,9 @@ const app = {
 };
 
 const round = (value, step) => Number((Math.round(value / step) * step).toFixed(2));
-const setting = (key) => lab.settings.find((item) => item.key === key);
-const defaults = () => Object.fromEntries(lab.settings.map((item) => [item.key, item.default]));
+const setting = (key) => sandbox.settings.find((item) => item.key === key);
+const defaults = () => Object.fromEntries(sandbox.settings.map((item) => [item.key, item.default]));
 const lastTime = () => result.time[result.time.length - 1];
-const frameOf = (flight, time) => Math.min(flight.time.length - 1, Math.max(0, Math.floor(time / flight.time[1] + 1e-6)));
-const spotAt = (flight, frame) => [flight.side[frame], flight.forward[frame], flight.height[frame]];
 
 const viewport = createViewport(element("scene"), element("labels"), app);
 const timeline = createTimeline(element("timeline"), (time) => moveTo(time));
@@ -192,8 +187,9 @@ const panels = createPanels({ items: element("items"), title: element("details-t
 const data = createData(element("data"), make, (motor) => app.openMotor(motor));
 startTooltips(element("tip"));
 const comfortSwitch = (label, key) => ({ label, get: () => comfort[key], set: (on) => setComfort({ [key]: on }) });
+const effectSwitch = (label, key) => ({ label, get: () => effects[key], set: (on) => { effects[key] = on; keepComfort(); } });
 const menu = createMenu({ root: element("menu"), button: element("menu-button"), name: element("scenario"), help: element("help-page") }, {
-  useScenario: (name) => useScenario(lab.presets[name]),
+  useScenario: (name) => useScenario(sandbox.presets[name]),
   reset: () => useScenario({}, false),
   views: [
     { label: "Show the whole flight", keys: "Home", run: () => fitView() },
@@ -207,6 +203,7 @@ const menu = createMenu({ root: element("menu"), button: element("menu-button"),
       { label: "Sidebar", keys: "S", get: () => layout.sideOpen, set: (on) => layout.open("side", on) },
     ],
     comfort: [comfortSwitch("Less motion", "calm"), comfortSwitch("Stronger contrast", "strong"), comfortSwitch("Larger text", "large")],
+    effects: [effectSwitch("Wind", "wind"), effectSwitch("Flight path", "path"), effectSwitch("Propeller blur", "blur"), effectSwitch("Broken pieces", "pieces")],
   },
 });
 
@@ -222,15 +219,19 @@ function usable(item, value) {
 
 function showScenario() {
   const now = JSON.stringify(app.values);
-  const match = Object.entries(lab.presets).find(([, changes]) => JSON.stringify({ ...defaults(), ...changes }) === now);
+  const match = Object.entries(sandbox.presets).find(([, changes]) => JSON.stringify({ ...defaults(), ...changes }) === now);
   menu.current(match ? match[0] : "Custom");
 }
 
 function setComfort(changes) {
   Object.assign(comfort, changes);
   Object.entries(comfort).forEach(([name, on]) => document.body.classList.toggle(name, on));
-  remember(COMFORT, comfort);
   layout?.apply(false);
+  keepComfort();
+}
+
+function keepComfort() {
+  remember(COMFORT, { ...comfort, effects });
   show();
 }
 
@@ -242,6 +243,11 @@ function useScenario(changes, play = true) {
   panels.refresh();
   moveTo(0);
   run({ play, fit: true });
+}
+
+function showHistory() {
+  element("undo").disabled = !history.length;
+  element("redo").disabled = !undone.length;
 }
 
 function travel(from, to) {
@@ -257,7 +263,7 @@ function travel(from, to) {
     moveTo(onlyMotors ? Math.min(clock, ...motors.flatMap((key) => [before, app.values].filter((set) => set[`${key}_state`] === "Breaks").map((set) => set[`${key}_time`]))) : 0);
   }
   if (app.selected.kind === "area" && app.selected.index >= app.values.route.length) app.selected = { kind: "route" };
-  element("undo").disabled = !history.length;
+  showHistory();
   save();
   showScenario();
   panels.refresh();
@@ -281,7 +287,7 @@ async function calculate() {
     wanted = null;
     const slow = setTimeout(() => { waitingLong = true; element("status").textContent = "Calculating the flight"; show(); }, 300);
     try {
-      const response = await fetch("/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lab: lab.key, settings: job.values }) });
+      const response = await fetch("/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(job.values) });
       const answer = await response.json();
       if (!response.ok) throw new Error(answer.error);
       accept(answer, job);
@@ -330,54 +336,6 @@ function describe() {
   element("note").textContent = element("note").dataset.tip = note;
 }
 
-function cached(flight, name, build) {
-  if (!caches.has(flight)) caches.set(flight, {});
-  const cache = caches.get(flight);
-  return (cache[name] ??= build());
-}
-
-function pathOf(flight) {
-  return cached(flight, "path", () => {
-    const end = flight.impactTime === null ? flight.time.length - 1 : Math.min(flight.time.length - 1, frameOf(flight, flight.impactTime) + 1);
-    const every = Math.max(1, Math.ceil(end / PATH_POINTS));
-    const frames = Array.from({ length: Math.floor(end / every) + 1 }, (_, index) => index * every);
-    if (frames[frames.length - 1] !== end) frames.push(end);
-    return frames.map((frame) => ({ frame, spot: spotAt(flight, frame) }));
-  });
-}
-
-function eventsOf(flight) {
-  return cached(flight, "events", () => {
-    const events = [];
-    const times = new Map();
-    flight.failed.forEach((motor) => times.set(flight.failedAt[motor], [...(times.get(flight.failedAt[motor]) || []), motor]));
-    times.forEach((motors, time) => events.push({ time, text: motors.length === 1 ? `${MOTOR_NAMES[motors[0]]} breaks` : `${motors.length} motors break`, inScene: true }));
-    flight.reached.forEach((time, index) => { if (time !== null) events.push({ time, text: `Area ${index + 1}` }); });
-    if (flight.impactTime !== null) events.push({ time: flight.impactTime, text: flight.outcome === "Crash" ? "Crash" : "Landed", inScene: true, end: true });
-    return events.sort((a, b) => a.time - b.time).map((event) => ({ ...event, spot: spotAt(flight, frameOf(flight, event.time)) }));
-  });
-}
-
-function airOf(flight) {
-  return cached(flight, "air", () => {
-    let steady = [0, 0, 0];
-    let total = [0, 0, 0];
-    const winds = [];
-    const travel = [];
-    flight.wind.forEach((wind, frame) => {
-      const height = flight.height[frame];
-      if (frame === 0 || height > 0.5) {
-        const share = Math.max(0.2, Math.log(Math.max(height, 0.1) / GROUND_ROUGHNESS) / Math.log(10 / GROUND_ROUGHNESS));
-        steady = wind.map((value) => value / share);
-      }
-      winds.push(steady);
-      travel.push(total);
-      total = total.map((value, axis) => value + steady[axis] * flight.time[1]);
-    });
-    return { winds, travel };
-  });
-}
-
 function airNow() {
   const { winds, travel } = airOf(result);
   const at = (time) => {
@@ -387,11 +345,6 @@ function airNow() {
   };
   const from = calm() ? at(clock).map((value) => -value) : drift;
   return { speed: Math.hypot(...winds[frameOf(result, clock)]), travel: (ago) => at(clock - ago).map((value, axis) => value + from[axis]) };
-}
-
-function snappedAt(flight, frame) {
-  if (flight.outcome !== "Crash" || flight.time[frame] < flight.impactTime) return [];
-  return [0, 1, 2, 3].filter((motor) => !flight.failed.includes(motor));
 }
 
 function breaksAt(flight, frame) {
@@ -404,44 +357,6 @@ function breaksAt(flight, frame) {
     const [now, before] = [spotAt(flight, start), spotAt(flight, start - 1)];
     return { motor, age: flight.time[frame] - time + (loose.get(motor) || 0), from: { spot: now, axes: flight.axes[start], speed: now.map((value, axis) => (crash ? 0 : (value - before[axis]) / flight.time[1])) } };
   });
-}
-
-function settledAxes(flight, axes, time) {
-  if (flight.impactTime === null || time <= flight.impactTime) return axes;
-  const share = Math.min(1, (time - flight.impactTime) / SETTLE_TIME) ** 2;
-  const [x, y, z] = axes.map((row) => row[2]);
-  const flat = Math.hypot(x, y);
-  if (flat < 1e-6) return axes;
-  const angle = share * (z >= 0 ? Math.atan2(flat, z) : -Math.atan2(flat, -z));
-  const [along, across] = [y / flat, -x / flat];
-  const [c, s] = [Math.cos(angle), Math.sin(angle)];
-  const turn = [
-    [c + along * along * (1 - c), along * across * (1 - c), across * s],
-    [along * across * (1 - c), c + across * across * (1 - c), -along * s],
-    [-across * s, along * s, c],
-  ];
-  return turn.map((row) => [0, 1, 2].map((column) => row.reduce((sum, value, index) => sum + value * axes[index][column], 0)));
-}
-
-function between(flight, time) {
-  const frame = frameOf(flight, time);
-  const next = Math.min(frame + 1, flight.time.length - 1);
-  const share = next === frame ? 0 : Math.min(1, Math.max(0, (time - flight.time[frame]) / flight.time[1]));
-  const mix = (a, b) => a + (b - a) * share;
-  const turns = cached(flight, "turns", () => propellerTurns(flight));
-  const row = (index) => flight.axes[frame][index].map((value, column) => mix(value, flight.axes[next][index][column]));
-  const long = (v) => { const size = Math.hypot(...v) || 1; return v.map((value) => value / size); };
-  const first = long(row(0));
-  const second = row(1);
-  const lean = second.reduce((sum, value, index) => sum + value * first[index], 0);
-  const across = long(second.map((value, index) => value - lean * first[index]));
-  const [a, b] = [first, across];
-  const third = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-  return {
-    spot: spotAt(flight, frame).map((value, axis) => mix(value, spotAt(flight, next)[axis])),
-    axes: share ? [first, across, third] : flight.axes[frame],
-    turns: turns[frame].map((value, motor) => mix(value, turns[next][motor])),
-  };
 }
 
 function show() {
@@ -483,6 +398,7 @@ function show() {
     events: eventsOf(result).filter((event) => event.inScene && (waiting ? event.time === result.impactTime : event.time <= clock)),
     planned: waiting ? MOTOR_KEYS.flatMap((key, motor) => (values[`${key}_state`] === "Breaks" ? [{ motor, text: app.motorState(motor) }] : [])) : [],
     air: airNow(),
+    effects,
   }, app.follow && followNext);
   followNext = true;
   timeline.update({ flight: result, clock, metric, events: eventsOf(result), motor: selected.kind === "motor" ? selected.index : null });
@@ -546,7 +462,7 @@ function tick(now) {
     if (clock >= lastTime()) setPlaying(false);
     show();
   }
-  if (result && !app.locked() && !calm()) {
+  if (result && effects.wind && !app.locked() && !calm()) {
     const wind = airOf(result).winds[0];
     if (Math.hypot(...wind) >= 0.3) {
       drift = drift.map((value, axis) => value + wind[axis] * passed);
@@ -570,6 +486,7 @@ element("stop").onclick = () => moveTo(0);
 element("follow").onclick = () => { setFollow(!app.follow); save(); };
 element("overview").onclick = fitView;
 element("undo").onclick = undo;
+element("redo").onclick = redo;
 element("metric").onchange = (event) => { metric = event.target.value; save(); show(); };
 
 function changePace(way) {
@@ -588,9 +505,6 @@ document.addEventListener("click", (event) => { if (event.detail > 0 && document
 document.addEventListener("pointerdown", () => document.body.classList.remove("tabbing"), true);
 document.addEventListener("change", (event) => { if (event.target.matches("select")) event.target.blur(); });
 
-let helpWasOpen = false;
-element("help").onpointerdown = () => { helpWasOpen = menu.open; };
-element("help").onclick = () => { if (!helpWasOpen) menu.show("Help"); helpWasOpen = false; };
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "Tab") document.body.classList.add("tabbing");
@@ -639,7 +553,7 @@ document.addEventListener("keydown", (event) => {
 function arrange({ right, bottom, glide }) {
   viewport?.cover(right, bottom, glide);
   data.fit(element("work").clientWidth - right, element("work").clientHeight - bottom);
-  if (lab) panels.marks();
+  if (sandbox) panels.marks();
 }
 
 async function open() {
@@ -648,27 +562,28 @@ async function open() {
     return;
   }
   try {
-    lab = (await (await fetch("/labs")).json()).find((item) => item.key === "three_d");
+    sandbox = await (await fetch("/sandbox")).json();
   } catch {
     element("status").textContent = "The app isn't running. Start app.py, then reload this page.";
     return;
   }
   const wishes = recall(COMFORT);
+  Object.keys(effects).forEach((name) => { effects[name] = wishes.effects?.[name] !== false; });
   setComfort(Object.fromEntries(Object.keys(comfort).map((name) => [name, wishes[name] === true])));
   const saved = recall(SAVED);
-  const kept = lab.settings.filter((item) => usable(item, saved.values?.[item.key])).map((item) => [item.key, saved.values[item.key]]);
-  app.values = { ...defaults(), ...(saved.values ? Object.fromEntries(kept) : lab.presets["Fly a route"]) };
+  const kept = sandbox.settings.filter((item) => usable(item, saved.values?.[item.key])).map((item) => [item.key, saved.values[item.key]]);
+  app.values = { ...defaults(), ...(saved.values ? Object.fromEntries(kept) : sandbox.presets["Fly a route"]) };
   if (ACCENTS[saved.look?.accent]) app.look.accent = saved.look.accent;
   if (saved.look?.size >= 1 && saved.look.size <= 8) app.look.size = saved.look.size;
   if (METRICS[saved.metric]) metric = saved.metric;
   settled = JSON.stringify(app.values);
-  element("undo").disabled = true;
+  showHistory();
   element("metric").replaceChildren(...Object.keys(METRICS).map((name) => make("option", { value: name, textContent: name })));
   element("metric").value = metric;
-  menu.fill(Object.keys(lab.presets));
+  menu.fill(Object.keys(sandbox.presets));
   setFollow(saved.follow !== false);
   app.setTool("select");
-  panels.setup(lab.settings);
+  panels.setup(sandbox.settings);
   layout = createLayout({
     work: element("work"),
     side: element("side"),

@@ -12,11 +12,10 @@ dependencies = ["torch==2.16.0"]
 dev = ["pytest"]
 
 [tool.setuptools]
-packages = { find = { include = ["dronesim*"] } }
+packages = { find = { include = ["dronesim*"], namespaces = false } }
 
 [tool.setuptools.package-data]
-"dronesim.app" = ["page/*"]
-"dronesim.lessons" = ["*.html", "viewer/*"]
+"dronesim.app" = ["page/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

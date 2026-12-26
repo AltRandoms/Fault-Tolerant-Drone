@@ -2,9 +2,8 @@ import math
 
 import torch
 
-from dronesim.engine.quick_steps import for_batch
+from dronesim.engine.quick_drone import axes_of, for_batch
 from dronesim.engine.drone import GRAVITY
-from dronesim.engine.quick_drone import axes_of
 from dronesim.pilots.route import as_route
 
 SIDE_PULL, SIDE_BRAKE = 1.0, 1.8

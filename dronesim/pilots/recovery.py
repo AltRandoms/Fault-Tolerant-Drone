@@ -6,11 +6,10 @@ from functools import lru_cache
 import numpy as np
 
 from dronesim.engine.checks import delay_steps
-from dronesim.engine.quick_steps import for_batch, motor_target, step
+from dronesim.engine.quick_drone import axes_of, for_batch, make_motion, motor_target, step, with_unit_attitude
 from dronesim.engine.drone import GRAVITY
 from dronesim.pilots.ordinary import landing_speed, pid_autopilot
 from dronesim.pilots.route import as_route
-from dronesim.engine.quick_drone import axes_of, make_motion, with_unit_attitude
 
 SPIN_STEP = 2.0
 FASTEST_SPIN = 40.0

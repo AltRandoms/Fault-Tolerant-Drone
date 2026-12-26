@@ -1,7 +1,7 @@
-import { BLADE_HEIGHT, FEET, MOTOR_NAMES, MOTOR_PLACES } from "/drone.js";
-import { grown } from "/layout.js";
-import { add, createModel, paintsFor, spun, turn } from "/model.js";
-import { createRenderer, flatten, hexColor, multiply, place, stretch } from "/renderer.js";
+import { BLADE_HEIGHT, FEET, MOTOR_NAMES, MOTOR_PLACES } from "/scene/drone.js";
+import { grown } from "/panels/layout.js";
+import { add, createModel, paintsFor, spun, turn } from "/scene/model.js";
+import { createRenderer, flatten, hexColor, multiply, place, stretch } from "/scene/renderer.js";
 
 const VIEW_ANGLE = (42 * Math.PI) / 180;
 const LEVEL = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
@@ -358,6 +358,7 @@ export function createViewport(canvas, labels, actions) {
 
   function drawPath(strokes) {
     const { path, frame, accent, lastPath } = scene;
+    if (!scene.effects.path) return;
     if (lastPath) for (let index = 1; index < lastPath.length; index++) strokes.push([lastPath[index - 1].spot, lastPath[index].spot, [1, 1, 1, 0.16], 1]);
     if (!path) return;
     for (let index = 1; index < path.length; index++) {
@@ -368,7 +369,7 @@ export function createViewport(canvas, labels, actions) {
 
   function drawWind() {
     const { travel, speed } = scene.air;
-    if (speed < 0.3) return;
+    if (!scene.effects.wind || speed < 0.3) return;
     const box = limit(camera.distance * 1.5, 9, 70);
     const seconds = limit(box / 34, 0.28, 1.1);
     const past = new Float32Array(27);
@@ -381,6 +382,7 @@ export function createViewport(canvas, labels, actions) {
   }
 
   function drawPieces(drone) {
+    if (!scene.effects.pieces) return;
     const scale = scene.look.size;
     drone.breaks.forEach(({ motor, age, from }) => {
       if (age < 0 || age > PIECE_LIFE) return;
@@ -496,7 +498,7 @@ export function createViewport(canvas, labels, actions) {
     drawPath(strokes);
     drawAreas(strokes);
     renderer.lines(strokes);
-    model.blur(drone, middle, scale, disc);
+    if (scene.effects.blur) model.blur(drone, middle, scale, disc);
     drawWind();
     drawGizmo();
     renderer.depth(false, true);

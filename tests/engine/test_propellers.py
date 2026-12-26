@@ -3,9 +3,8 @@ import math
 import pytest
 import torch
 
-from dronesim.engine.propellers import sideways_lift
+from dronesim.engine.drone import GRAVITY, STEADY_DESCENT, Drone, Start, sideways_lift
 from dronesim.engine.typical_drone import LIFT_PER_SPEED_SQUARED
-from dronesim.engine.drone import GRAVITY, STEADY_DESCENT, Drone, Start
 from dronesim.engine.quick_drone import fly_quick, make_motion
 
 EVEN = [1, 1, 1, 1]
