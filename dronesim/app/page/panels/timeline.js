@@ -11,6 +11,7 @@ export const METRICS = {
   Tilt: { unit: "°", low: 0, series: (flight) => [flight.tilt] },
   Spin: { unit: "turns/s", series: (flight) => [flight.spin] },
   "Motor power": { unit: "%", low: 0, high: 100, motors: true, series: (flight) => [0, 1, 2, 3].map((motor) => flight.effort.map((row) => row[motor] * 100)) },
+  "Failure spotter": { unit: "%", low: 0, high: 100, motors: true, series: (flight) => [0, 1, 2, 3].map((motor) => flight.spotter.chances.map((row) => row[motor] * 100)) },
   "Wind speed": { unit: "m/s", low: 0, series: (flight) => [flight.wind.map((wind) => Math.hypot(...wind))] },
 };
 

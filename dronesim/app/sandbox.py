@@ -2,7 +2,7 @@ import math
 
 import torch
 
-from dronesim.app.settings import MOTORS, cleaned
+from dronesim.app.settings import MOTORS, SETTINGS, cleaned
 from dronesim.engine.damage import MOST_HOVER_POWER, HoverPower
 from dronesim.engine.drone import Drone, Failure, Start
 from dronesim.engine.landing import describe_landing, landing_problems, touchdown
@@ -28,8 +28,12 @@ from dronesim.engine.wind import Wind
 from dronesim.pilots.ordinary import pid_autopilot
 from dronesim.pilots.recovery import staged_recovery
 from dronesim.pilots.route import Route
+from dronesim.spotter.flights import DT, EVERY, Recorder
+from dronesim.spotter.watch import watch
 
 MOST_FRAMES = 4000
+PRACTICED = ("mass", "lift", "size", "front", "air", "airflow", "delay", "mode", "control_delay")
+USUAL = {item.key: item.default for item in SETTINGS if item.key in PRACTICED}
 
 
 def starting_attitude(lean_side, lean_forward):
@@ -99,6 +103,12 @@ def describe_lift(values, flight, lost, drone):
     return f"Wear at the end: {ages}. {note}"
 
 
+def spotted(rows, times):
+    chances, alarms = watch(rows)
+    ticks = [min(len(chances) - 1, int(time / (DT * EVERY) + 1e-6)) for time in times]
+    return {"chances": [[round(chance, 3) for chance in chances[tick]] for tick in ticks], "alarms": alarms}
+
+
 def run(values):
     values = cleaned(values)
     mass, size, air = values["mass"], values["size"] / 1000, values["air"]
@@ -148,17 +158,18 @@ def run(values):
         else:
             power = [values[motor] / 100 for motor in MOTORS]
             steer = lambda time, state: power
-        flight = fly_quick(drone, start, steer, values["duration"], failure, wear=wear, wind=wind, **realism)
-        return flight, quit_times(flight, failure, wear), route.reached
+        recorder = Recorder(steer)
+        flight = fly_quick(drone, start, recorder, values["duration"], failure, wear=wear, wind=wind, **realism)
+        return flight, quit_times(flight, failure, wear), route.reached, recorder.rows
 
     heard = []
-    flight, times, reached = fly(heard)
+    flight, times, reached, rows = fly(heard)
     while told:
         steps = failure_steps(times)
         if len(steps) <= len(heard) or not can_recover(steps[len(heard)]):
             break
         heard = steps[: len(heard) + 1]
-        flight, times, reached = fly(heard)
+        flight, times, reached, rows = fly(heard)
     lost = tuple(motor for motor in range(4) if times[motor] is not None)
     note = describe_lift(values, flight, lost, drone)
     if told and lost and not heard:
@@ -190,6 +201,10 @@ def run(values):
         "wear": flight.wear[-1],
         "ages": [[round(age, 3) for age in now] for now in ages] if max(flight.wear[-1]) > 0 else None,
         "wind": [air[:3] for air in flight.wind[::every]],
+        "spotter": {
+            **spotted(rows, flight.time[::every]),
+            "practiced": all(values[key] == usual for key, usual in USUAL.items()),
+        },
         "impactTime": flight.impact_time,
         "impactSpeed": None,
         "power_note": note,

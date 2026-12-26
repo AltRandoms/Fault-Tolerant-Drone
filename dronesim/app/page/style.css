@@ -205,6 +205,12 @@ details[open] > summary svg { transform: none; }
 .gauge i { height: 4px; margin-top: 3px; border-radius: 2px; background: color-mix(in srgb, var(--tone) 22%, var(--field)); overflow: hidden; }
 .gauge i::after { content: ""; display: block; height: 100%; background: var(--tone); transform: scaleX(var(--share, 0)); transform-origin: left; }
 .gauge.broken output { color: #ff9c87; }
+.spotter { display: grid; gap: 2px; padding: 9px 13px 12px; border-top: 1px solid var(--line); line-height: 1.4; }
+.spotter h3 { margin: 0; font: 400 calc(12px * var(--grow, 1))/1.4 var(--text); color: var(--quiet); }
+.spotter b { font-weight: 600; }
+.spotter span, .spotter small { font-size: calc(12px * var(--grow, 1)); color: var(--quiet); }
+.spotter[data-mood="right"] span { color: #7fdc9f; }
+.spotter[data-mood="wrong"] span { color: #ff9c87; }
 .choices { margin: 0 13px 10px; padding: 8px 0; border: solid var(--line); border-width: 1px 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
 .choices legend { padding: 0 8px 0 0; font-size: calc(12px * var(--grow, 1)); color: var(--quiet); }
 .choices label { display: flex; align-items: center; gap: 8px; min-height: 28px; cursor: pointer; }

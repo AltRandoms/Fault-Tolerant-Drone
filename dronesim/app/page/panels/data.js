@@ -25,15 +25,38 @@ const READINGS = {
   Wind: (flight, frame) => windWords(flight.wind[frame]),
 };
 const MOTORS = "Motor power";
-const EVERYTHING = [...Object.keys(READINGS), MOTORS];
+const SPOTTER = "Failure spotter";
+const EVERYTHING = [...Object.keys(READINGS), MOTORS, SPOTTER];
+const MISSED_AFTER = 0.5;
+
+const listed = (motors) => {
+  const words = motors.map((motor, at) => (at ? MOTOR_NAMES[motor].toLowerCase() : MOTOR_NAMES[motor]));
+  return words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
+};
+
+const sureness = (chance) => (chance > 0.99 ? "Over 99% sure" : `${Math.round(100 * chance)}% sure`);
+
+function verdict({ spotter, failedAt, time }, frame) {
+  const now = time[frame] + 1e-9;
+  const by = (times) => [1, 0, 2, 3].filter((motor) => times[motor] !== null && times[motor] <= now);
+  const [called, broken] = [by(spotter.alarms), by(failedAt)];
+  const wrong = called.filter((motor) => !broken.includes(motor) || spotter.alarms[motor] < failedAt[motor] - 1e-6);
+  const missed = broken.filter((motor) => !called.includes(motor) && now - failedAt[motor] > MISSED_AFTER);
+  const says = called.length === 4 ? "All motors broke" : called.length ? `${listed(called)} broke` : "All motors work";
+  if (wrong.length) return { says, truth: `Wrong about ${listed(wrong).toLowerCase()}`, mood: "wrong" };
+  if (missed.length) return { says, truth: `Missed ${listed(missed).toLowerCase()}`, mood: "wrong" };
+  if (!called.length) return { says, truth: broken.length ? "Working it out" : sureness(1 - Math.max(...spotter.chances[frame])), mood: "" };
+  const slowest = Math.max(...called.map((motor) => spotter.alarms[motor] - failedAt[motor]));
+  return { says, truth: `Right, ${Math.max(0, slowest).toFixed(2)} s after the break`, mood: "right" };
+}
 
 export function createData(root, make, pick) {
   const saved = recall(SAVED);
   const state = { x: EDGE, y: EDGE, width: 224, open: null, show: EVERYTHING };
   ["x", "y", "width"].forEach((key) => { if (Number.isFinite(saved[key])) state[key] = saved[key]; });
   if (typeof saved.open === "boolean") state.open = saved.open;
-  if (Array.isArray(saved.show)) state.show = EVERYTHING.filter((name) => saved.show.includes(name));
-  const keep = () => remember(SAVED, state);
+  if (Array.isArray(saved.show)) state.show = EVERYTHING.filter((name) => saved.show.includes(name) || (name === SPOTTER && !saved.spotter));
+  const keep = () => remember(SAVED, { ...state, spotter: true });
   const room = { wide: Infinity, high: Infinity };
   let latest = null;
   let choosing = false;
@@ -53,12 +76,15 @@ export function createData(root, make, pick) {
   const bar = make("div", { className: "bar" }, make("h2", { textContent: "Live data" }), choose, shrink);
   const list = make("div", { className: "readings" });
   const gauges = make("div", { className: "gauges" });
+  const [says, truth, doubt] = [make("b", {}), make("span", {}), make("small", { textContent: "It never practiced with this setup" })];
+  const spotter = make("div", { className: "spotter" }, make("h3", { textContent: SPOTTER }), says, truth, doubt);
+  const boxes = {};
   const menu = make("fieldset", { className: "choices", hidden: true }, make("legend", { textContent: "Readings to show" }));
   const grip = make("div", { className: "grip", tabIndex: 0 });
   grip.setAttribute("role", "separator");
   grip.setAttribute("aria-label", "Live data width");
   grip.dataset.tip = "Drag to resize";
-  const card = make("section", { className: "card" }, bar, menu, list, gauges, grip);
+  const card = make("section", { className: "card" }, bar, menu, list, gauges, spotter, grip);
   card.setAttribute("aria-label", "Live data");
   root.append(card, chip);
 
@@ -77,19 +103,24 @@ export function createData(root, make, pick) {
   });
   EVERYTHING.forEach((name) => {
     const box = make("input", { type: "checkbox", checked: state.show.includes(name) });
-    box.onchange = () => {
-      state.show = EVERYTHING.filter((entry) => (entry === name ? box.checked : state.show.includes(entry)));
-      keep();
-      apply();
-    };
+    box.onchange = () => pickReading(name, box.checked);
+    boxes[name] = box;
     menu.append(make("label", {}, box, name));
   });
+
+  function pickReading(name, on) {
+    state.show = EVERYTHING.filter((entry) => (entry === name ? on : state.show.includes(entry)));
+    boxes[name].checked = on;
+    keep();
+    apply();
+  }
 
   function apply() {
     const width = Math.max(WIDTHS[0], Math.min(WIDTHS[1], room.wide - 2 * EDGE, state.width));
     card.style.width = `${width}px`;
     outputs.forEach(({ name, row }) => { row.hidden = !state.show.includes(name); });
     gauges.hidden = !state.show.includes(MOTORS);
+    spotter.hidden = !state.show.includes(SPOTTER);
     menu.hidden = !choosing;
     choose.setAttribute("aria-pressed", choosing);
     root.classList.toggle("shrunk", !opened());
@@ -130,6 +161,7 @@ export function createData(root, make, pick) {
   function update(flight, frame) {
     latest = [flight, frame];
     if (!opened()) return;
+    look(flight, frame);
     outputs.forEach(({ name, value, unit }) => { [value.textContent, unit.textContent] = READINGS[name](flight, frame); });
     meters.forEach(({ motor, value, meter }) => {
       const broken = flight.failed.includes(motor) && flight.time[frame] >= flight.failedAt[motor] - 1e-9;
@@ -140,8 +172,20 @@ export function createData(root, make, pick) {
     });
   }
 
+  function look(flight, frame) {
+    const { says: words, truth: check, mood } = verdict(flight, frame);
+    [says.textContent, truth.textContent] = [words, check];
+    spotter.dataset.mood = mood;
+    doubt.hidden = flight.spotter.practiced;
+  }
+
   return {
     update,
+    get spotting() { return opened() && state.show.includes(SPOTTER); },
+    spot(on) {
+      if (on && !opened()) open(true, false);
+      pickReading(SPOTTER, on);
+    },
     get open() { return opened(); },
     toggle: () => open(!opened(), false),
     fit(wide, high) { Object.assign(room, { wide, high }); apply(); },
