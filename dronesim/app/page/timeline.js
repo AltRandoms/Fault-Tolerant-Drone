@@ -1,4 +1,5 @@
 import { MOTOR_NAMES } from "/drone.js";
+import { grown } from "/layout.js";
 
 export const MOTOR_COLORS = ["#f2b134", "#4da3ff", "#5fd38d", "#ea7fd0"];
 const ORDER = [1, 0, 2, 3];
@@ -14,7 +15,7 @@ export const METRICS = {
 };
 
 const PADDING = { left: 46, right: 16, top: 22, bottom: 20 };
-const FONT = '12px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
+const font = () => `${12 * grown()}px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`;
 
 function niceStep(span, count) {
   const rough = span / count;
@@ -84,7 +85,7 @@ export function createTimeline(canvas, seek) {
     const end = flight.time[flight.time.length - 1];
     const x = (time) => left + (time / end) * wide;
     const y = (value) => top + tall - ((value - low) / (high - low)) * tall;
-    pen.font = FONT;
+    pen.font = font();
     pen.textBaseline = "middle";
     pen.lineWidth = 1;
 

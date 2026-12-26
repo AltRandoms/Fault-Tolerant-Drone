@@ -21,7 +21,7 @@ PAGES = {
     **{
         f"/{name}.js": (f"{name}.js", "text/javascript; charset=utf-8")
         for name in (
-            *("app", "data", "drone", "icons", "layout", "model"),
+            *("app", "data", "drone", "icons", "layout", "menu", "model"),
             *("panels", "picker", "renderer", "timeline", "viewport"),
         )
     },
@@ -52,6 +52,7 @@ DESK = FlightDesk()
 class Server(ThreadingHTTPServer):
     allow_reuse_address = False
     daemon_threads = True
+    request_queue_size = 64
 
     def handle_error(self, request, client_address):
         if not isinstance(sys.exception(), ConnectionError):

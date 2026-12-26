@@ -23,7 +23,8 @@ export const ICONS = {
   down: line('<path d="m5 7.5 5 5 5-5"/>'),
   minimize: line('<path d="M5 10h10"/>'),
   choose: line('<path d="M3 5.5h8M15.5 5.5H17M3 14.5h1.5M9 14.5h8"/><circle cx="13" cy="5.5" r="2"/><circle cx="6.7" cy="14.5" r="2"/>'),
-  keys: line('<rect x="2" y="5" width="16" height="10" rx="1.7"/><path d="M5 8.3h.01M8.3 8.3h.01M11.7 8.3h.01M15 8.3h.01M6.5 11.7h7"/>'),
+  menu: line('<path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13"/>'),
+  help: line('<path d="M7 7.4a3 3 0 1 1 4.6 2.5c-1 .65-1.6 1.2-1.6 2.4"/><path stroke-width="2" d="M10 15.6h.01"/>'),
   lock: line('<rect x="4.5" y="9" width="11" height="8" rx="1.7"/><path d="M7 9V6.5a3 3 0 0 1 6 0V9"/>'),
   data: line('<path d="M2.5 10.5H6l2.2-6 3.6 11 2.2-5h3.5"/>'),
 };

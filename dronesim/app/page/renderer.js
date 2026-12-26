@@ -75,6 +75,81 @@ void main() {
 in vec4 color; in float across; out vec4 shown;
 void main() { float a = color.a * smoothstep(1.0, 0.55, abs(across)); shown = vec4(color.rgb * a, a); }`];
 
+const WIND = [`${HEAD}
+uniform mat4 camera; uniform vec3 eye, middle, past[9]; uniform vec2 size; uniform float box, reach, speed, weight; uniform uint layer;
+out float across, strength;
+const float STEPS = 20.0;
+vec4 chance(uint n) {
+  uvec4 v = uvec4(n, n * 7u + 3u, n * 13u + 5u, n * 29u + 11u) * 1664525u + 1013904223u;
+  v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
+  v ^= v >> 16u;
+  v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
+  return vec4(v >> 8u) / 16777216.0;
+}
+float slower(float height) { return clamp(log(max(height, 0.05) / 0.0457) / 5.388, 0.05, 1.3); }
+vec3 airAt(float share) {
+  float at = clamp(share, 0.0, 1.0) * 8.0;
+  int low = min(int(at), 7);
+  return mix(past[low], past[low + 1], at - float(low));
+}
+vec3 swirl(vec3 spot, float loose) {
+  float a = dot(spot, vec3(0.42, 0.23, 0.31)) + loose, b = dot(spot, vec3(-0.27, 0.46, 0.38)) + loose * 0.7;
+  float c = dot(spot, vec3(1.05, -0.72, 0.60)) + loose * 1.6;
+  vec3 slow = vec3(sin(b) * 0.7, cos(a) * 0.8, sin(a + 0.6 * sin(b)));
+  vec3 quick = vec3(cos(c), sin(c * 0.9 + 1.0), sin(c + b)) * 0.28;
+  return slow + quick;
+}
+void main() {
+  uint id = uint(gl_InstanceID) + layer * 997u;
+  vec4 seed = chance(id), more = chance(id + 4099u);
+  float kind = id % 9u == 0u ? 2.0 : id % 3u == 0u ? 1.0 : 0.0;
+  float turn = float(gl_VertexID / 2), corner = float(gl_VertexID % 2) * 2.0 - 1.0;
+  float high = middle.z + box * 0.7 * (fract(seed.z - middle.z / (box * 0.7) + 0.5) - 0.5);
+  float pace = slower(high) * (0.88 + 0.24 * more.x);
+  vec2 cell = fract(seed.xy + (past[0].xy * pace - middle.xy) / box + 0.5) - 0.5;
+  vec3 head = vec3(middle.xy + cell * box, high);
+  float length_ = kind == 1.0 ? 0.05 : (kind == 2.0 ? 1.0 : mix(0.35, 0.9, more.y));
+  float rough = clamp(speed * 0.11, 0.12, 1.0) * clamp(box / 18.0, 0.45, 2.0);
+  vec4 points[3];
+  vec3 here;
+  for (int index = 0; index < 3; index++) {
+    float share = clamp((turn + float(index) - 1.0) / STEPS, -0.05, 1.05);
+    vec3 air = airAt(share * length_);
+    vec3 spot = head + (air - past[0]) * pace;
+    vec3 carried = spot - vec3(air.xy * 0.45, 0.0);
+    vec3 lift = swirl(carried * clamp(22.0 / box, 0.55, 2.0), more.w * 2.2) * rough;
+    lift.z *= smoothstep(0.0, 5.0, high);
+    spot += lift;
+    if (index == 1) here = spot;
+    points[index] = camera * vec4(spot, 1.0);
+  }
+  float share = turn / STEPS;
+  float away = length(here - eye);
+  vec2 edge = smoothstep(vec2(0.5), vec2(0.34), abs(cell));
+  float ends = smoothstep(0.0, 0.22, share) * pow(1.0 - share, 1.2);
+  if (kind == 1.0) ends = smoothstep(0.0, 0.4, share) * smoothstep(1.0, 0.5, share);
+  vec2 front = here.xy - past[0].xy;
+  float gust = sin(dot(front, vec2(0.19, 0.11)) + 1.3 * sin(front.y * 0.13)) * 0.5 + 0.5;
+  float seen = weight * (kind == 2.0 ? 0.09 : kind == 1.0 ? 0.80 : 0.78);
+  strength = seen * ends * edge.x * edge.y * mix(0.35, 1.0, gust) * mix(0.45, 1.0, more.z);
+  strength *= smoothstep(0.2, 5.0, speed) * 0.5 + 0.5;
+  strength *= smoothstep(box * 0.02, box * 0.09, away) * smoothstep(box * 1.75, box * 0.6, away);
+  strength *= smoothstep(0.02, 0.4, here.z) * smoothstep(0.5, 0.35, abs(high - middle.z) / (box * 0.7));
+  across = corner;
+  if (min(points[0].w, min(points[1].w, points[2].w)) < 0.05 || strength < 0.002) { strength = 0.0; gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  vec2 way = (points[2].xy / points[2].w - points[0].xy / points[0].w) * size;
+  way = length(way) > 1e-3 ? normalize(way) : vec2(1.0, 0.0);
+  float body = kind == 2.0 ? box * (0.010 + 0.02 * more.y) : 0.009;
+  float wide = clamp(body * reach / points[1].w, kind == 1.0 ? 1.7 : mix(1.2, 2.0, more.z), kind == 2.0 ? 40.0 : 3.0);
+  wide *= mix(0.45, 1.0, ends);
+  gl_Position = points[1] + vec4(vec2(-way.y, way.x) * corner * wide * 2.0 / size * points[1].w, 0.0, 0.0);
+}`, `${HEAD}
+in float across, strength; out vec4 shown;
+void main() {
+  float a = strength * pow(max(1.0 - across * across, 0.0), 1.5);
+  shown = vec4(vec3(0.80, 0.89, 0.97) * a, a);
+}`];
+
 export const multiply = (a, b) => {
   const out = new Float32Array(16);
   for (let column = 0; column < 4; column++) for (let row = 0; row < 4; row++) {
@@ -123,6 +198,8 @@ export function createRenderer(canvas) {
   const sky = program(SKY);
   const ground = program(GROUND);
   const lines = program(LINES);
+  const wind = program(WIND);
+  const nothing = gl.createVertexArray();
 
   function arrays(sizes, data) {
     const layout = gl.createVertexArray();
@@ -209,6 +286,23 @@ export function createRenderer(canvas) {
       gl.uniform1f(lit.at.push, push);
       gl.bindVertexArray(item.layout);
       gl.drawArrays(gl.TRIANGLES, 0, item.count);
+    },
+    wind({ past, speed, weight, layer, box, middle, reach, count }) {
+      gl.useProgram(wind.made);
+      gl.enable(gl.BLEND);
+      gl.disable(gl.CULL_FACE);
+      gl.uniformMatrix4fv(wind.at.camera, false, view.camera);
+      gl.uniform3fv(wind.at.eye, view.eye);
+      gl.uniform3fv(wind.at.middle, middle);
+      gl.uniform3fv(wind.at.past, past);
+      gl.uniform2fv(wind.at.size, view.size);
+      gl.uniform1f(wind.at.weight, weight);
+      gl.uniform1ui(wind.at.layer, layer);
+      gl.uniform1f(wind.at.box, box);
+      gl.uniform1f(wind.at.reach, reach);
+      gl.uniform1f(wind.at.speed, speed);
+      gl.bindVertexArray(nothing);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 42, count);
     },
     lines(segments) {
       if (!segments.length) return;

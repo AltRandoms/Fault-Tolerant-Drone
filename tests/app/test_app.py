@@ -25,7 +25,7 @@ from dronesim.lessons import replay
 
 
 SCRIPTS = (
-    *("/app.js", "/data.js", "/drone.js", "/icons.js", "/layout.js", "/model.js"),
+    *("/app.js", "/data.js", "/drone.js", "/icons.js", "/layout.js", "/menu.js", "/model.js"),
     *("/panels.js", "/picker.js", "/renderer.js", "/timeline.js", "/viewport.js"),
 )
 

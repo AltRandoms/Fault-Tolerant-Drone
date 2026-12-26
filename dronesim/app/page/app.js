@@ -1,7 +1,8 @@
 import { MOTOR_NAMES, propellerTurns } from "/drone.js";
 import { createData } from "/data.js";
 import { ICONS } from "/icons.js";
-import { createLayout, recall, remember, startTooltips } from "/layout.js";
+import { calm, createLayout, recall, remember, startTooltips } from "/layout.js";
+import { createMenu } from "/menu.js";
 import { MOTOR_KEYS, createPanels, groupOf, make } from "/panels.js";
 import { hexColor } from "/renderer.js";
 import { METRICS, createTimeline } from "/timeline.js";
@@ -9,6 +10,8 @@ import { createViewport } from "/viewport.js";
 
 const ACCENTS = { Red: "#e0312a", Blue: "#1f7fe8", Orange: "#f08a13", Green: "#25a65a" };
 const SAVED = "drone-sandbox";
+const COMFORT = "drone-comfort";
+const GROUND_ROUGHNESS = 0.0457;
 const SETTLE_TIME = 0.45;
 const PATH_POINTS = 1200;
 const element = (id) => document.getElementById(id);
@@ -33,6 +36,8 @@ let wasLocked = false;
 let warning = null;
 let notice = "";
 let waitingLong = false;
+let drift = [0, 0, 0];
+const comfort = { calm: false, strong: false, large: false };
 const loose = new Map();
 const caches = new WeakMap();
 
@@ -186,6 +191,24 @@ const timeline = createTimeline(element("timeline"), (time) => moveTo(time));
 const panels = createPanels({ items: element("items"), title: element("details-title"), search: element("search"), fields: element("fields"), groups: element("groups"), details: element("details") }, app);
 const data = createData(element("data"), make, (motor) => app.openMotor(motor));
 startTooltips(element("tip"));
+const comfortSwitch = (label, key) => ({ label, get: () => comfort[key], set: (on) => setComfort({ [key]: on }) });
+const menu = createMenu({ root: element("menu"), button: element("menu-button"), name: element("scenario"), help: element("help-page") }, {
+  useScenario: (name) => useScenario(lab.presets[name]),
+  reset: () => useScenario({}, false),
+  views: [
+    { label: "Show the whole flight", keys: "Home", run: () => fitView() },
+    { label: "Zoom to the selection", keys: "F", run: () => viewport.focus() },
+  ],
+  switches: {
+    view: [
+      { label: "Follow the drone", keys: "C", get: () => app.follow, set: (on) => { setFollow(on); save(); } },
+      { label: "Live data", keys: "L", get: () => data.open, set: () => data.toggle() },
+      { label: "Graph", keys: "G", get: () => layout.graphOpen, set: (on) => layout.open("graph", on) },
+      { label: "Sidebar", keys: "S", get: () => layout.sideOpen, set: (on) => layout.open("side", on) },
+    ],
+    comfort: [comfortSwitch("Less motion", "calm"), comfortSwitch("Stronger contrast", "strong"), comfortSwitch("Larger text", "large")],
+  },
+});
 
 function save() {
   remember(SAVED, { values: app.values, look: app.look, follow: app.follow, metric });
@@ -200,7 +223,15 @@ function usable(item, value) {
 function showScenario() {
   const now = JSON.stringify(app.values);
   const match = Object.entries(lab.presets).find(([, changes]) => JSON.stringify({ ...defaults(), ...changes }) === now);
-  element("scenario").value = match ? match[0] : "Custom";
+  menu.current(match ? match[0] : "Custom");
+}
+
+function setComfort(changes) {
+  Object.assign(comfort, changes);
+  Object.entries(comfort).forEach(([name, on]) => document.body.classList.toggle(name, on));
+  remember(COMFORT, comfort);
+  layout?.apply(false);
+  show();
 }
 
 function useScenario(changes, play = true) {
@@ -327,6 +358,37 @@ function eventsOf(flight) {
   });
 }
 
+function airOf(flight) {
+  return cached(flight, "air", () => {
+    let steady = [0, 0, 0];
+    let total = [0, 0, 0];
+    const winds = [];
+    const travel = [];
+    flight.wind.forEach((wind, frame) => {
+      const height = flight.height[frame];
+      if (frame === 0 || height > 0.5) {
+        const share = Math.max(0.2, Math.log(Math.max(height, 0.1) / GROUND_ROUGHNESS) / Math.log(10 / GROUND_ROUGHNESS));
+        steady = wind.map((value) => value / share);
+      }
+      winds.push(steady);
+      travel.push(total);
+      total = total.map((value, axis) => value + steady[axis] * flight.time[1]);
+    });
+    return { winds, travel };
+  });
+}
+
+function airNow() {
+  const { winds, travel } = airOf(result);
+  const at = (time) => {
+    if (time <= 0) return winds[0].map((value) => value * time);
+    const frame = frameOf(result, time);
+    return travel[frame].map((value, axis) => value + winds[frame][axis] * (time - result.time[frame]));
+  };
+  const from = calm() ? at(clock).map((value) => -value) : drift;
+  return { speed: Math.hypot(...winds[frameOf(result, clock)]), travel: (ago) => at(clock - ago).map((value, axis) => value + from[axis]) };
+}
+
 function snappedAt(flight, frame) {
   if (flight.outcome !== "Crash" || flight.time[frame] < flight.impactTime) return [];
   return [0, 1, 2, 3].filter((motor) => !flight.failed.includes(motor));
@@ -420,8 +482,7 @@ function show() {
     look: { size: app.look.size * (values.size / 350) },
     events: eventsOf(result).filter((event) => event.inScene && (waiting ? event.time === result.impactTime : event.time <= clock)),
     planned: waiting ? MOTOR_KEYS.flatMap((key, motor) => (values[`${key}_state`] === "Breaks" ? [{ motor, text: app.motorState(motor) }] : [])) : [],
-    wind: result.wind[frame],
-    time: clock,
+    air: airNow(),
   }, app.follow && followNext);
   followNext = true;
   timeline.update({ flight: result, clock, metric, events: eventsOf(result), motor: selected.kind === "motor" ? selected.index : null });
@@ -464,7 +525,9 @@ function togglePlay() {
 
 function moveTo(time) {
   if (!result) return;
+  const flown = clock > 0 && time <= 0 && !calm() ? airNow().travel(0) : null;
   clock = Math.min(lastTime(), Math.max(0, time));
+  if (flown) drift = flown;
   loose.clear();
   clearTimeout(warning);
   warning = null;
@@ -483,6 +546,13 @@ function tick(now) {
     if (clock >= lastTime()) setPlaying(false);
     show();
   }
+  if (result && !app.locked() && !calm()) {
+    const wind = airOf(result).winds[0];
+    if (Math.hypot(...wind) >= 0.3) {
+      drift = drift.map((value, axis) => value + wind[axis] * passed);
+      viewport.blow(airNow());
+    }
+  }
   previous = now;
   viewport.paint();
   requestAnimationFrame(tick);
@@ -498,11 +568,8 @@ element("tool-area").onclick = () => app.setTool("area");
 element("play").onclick = togglePlay;
 element("stop").onclick = () => moveTo(0);
 element("follow").onclick = () => { setFollow(!app.follow); save(); };
-element("focus").onclick = () => viewport.focus();
 element("overview").onclick = fitView;
 element("undo").onclick = undo;
-element("reset").onclick = () => useScenario({}, false);
-element("scenario").onchange = (event) => { if (lab.presets[event.target.value]) useScenario(lab.presets[event.target.value]); };
 element("metric").onchange = (event) => { metric = event.target.value; save(); show(); };
 
 function changePace(way) {
@@ -517,14 +584,17 @@ function jump(way) {
   moveTo(next ?? (way > 0 ? lastTime() : 0));
 }
 
-document.addEventListener("click", (event) => { if (event.detail > 0 && document.activeElement?.matches("button, summary")) document.activeElement.blur(); });
+document.addEventListener("click", (event) => { if (event.detail > 0 && document.activeElement?.matches("button, summary") && !event.target.closest("#menu")) document.activeElement.blur(); });
+document.addEventListener("pointerdown", () => document.body.classList.remove("tabbing"), true);
 document.addEventListener("change", (event) => { if (event.target.matches("select")) event.target.blur(); });
 
-element("keys").onclick = () => element("shortcuts").showModal();
-element("shortcuts").onclick = (event) => { if (event.target === event.currentTarget) event.currentTarget.close(); };
+let helpWasOpen = false;
+element("help").onpointerdown = () => { helpWasOpen = menu.open; };
+element("help").onclick = () => { if (!helpWasOpen) menu.show("Help"); helpWasOpen = false; };
 
 document.addEventListener("keydown", (event) => {
-  if (element("shortcuts").open) return;
+  if (event.key === "Tab") document.body.classList.add("tabbing");
+  if (menu.open) return;
   const typing = event.target.closest("input, select");
   if ((event.ctrlKey || event.metaKey) && /^[zy]$/i.test(event.key) && !typing) {
     event.preventDefault();
@@ -550,7 +620,7 @@ document.addEventListener("keydown", (event) => {
     c: () => element("follow").click(),
     g: () => layout.open("graph"),
     l: () => data.toggle(),
-    "?": () => element("keys").click(),
+    "?": () => menu.show("Help"),
     1: () => app.setTool("select"),
     2: () => app.setTool("area"),
     f: () => viewport.focus(),
@@ -583,6 +653,8 @@ async function open() {
     element("status").textContent = "The app isn't running. Start app.py, then reload this page.";
     return;
   }
+  const wishes = recall(COMFORT);
+  setComfort(Object.fromEntries(Object.keys(comfort).map((name) => [name, wishes[name] === true])));
   const saved = recall(SAVED);
   const kept = lab.settings.filter((item) => usable(item, saved.values?.[item.key])).map((item) => [item.key, saved.values[item.key]]);
   app.values = { ...defaults(), ...(saved.values ? Object.fromEntries(kept) : lab.presets["Fly a route"]) };
@@ -593,7 +665,7 @@ async function open() {
   element("undo").disabled = true;
   element("metric").replaceChildren(...Object.keys(METRICS).map((name) => make("option", { value: name, textContent: name })));
   element("metric").value = metric;
-  element("scenario").replaceChildren(make("option", { value: "Custom", textContent: "Custom", hidden: true }), ...Object.keys(lab.presets).map((name) => make("option", { value: name, textContent: name })));
+  menu.fill(Object.keys(lab.presets));
   setFollow(saved.follow !== false);
   app.setTool("select");
   panels.setup(lab.settings);

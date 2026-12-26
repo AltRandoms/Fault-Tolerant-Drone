@@ -9,7 +9,7 @@
 </head>
 <body>
 <header id="toolbar">
-<label class="scenario"><span>Scenario</span><select id="scenario"></select></label>
+<button id="menu-button" popovertarget="menu" aria-haspopup="dialog" aria-expanded="false" aria-label="Menu"><span id="scenario"></span></button>
 <div class="middle">
 <div class="cluster" role="group" aria-label="Tools">
 <button id="tool-select" data-icon="select" data-tip="Select and move" data-keys="1"><span>Select</span></button>
@@ -22,12 +22,10 @@
 </div>
 </div>
 <div class="cluster ends" role="group" aria-label="View and edit">
-<button id="follow" class="icon" data-icon="follow" data-tip="Keep the camera with the drone" aria-label="Keep the camera with the drone"></button>
-<button id="focus" class="icon" data-icon="focus" data-tip="Zoom to the selection" data-keys="F" aria-label="Zoom to the selection"></button>
-<button id="overview" class="icon" data-icon="overview" data-tip="Show the whole flight" data-keys="Home" aria-label="Show the whole flight"></button>
-<button id="undo" class="icon" data-icon="undo" data-tip="Undo the last change" data-keys="Ctrl+Z" aria-label="Undo the last change"></button>
-<button id="keys" class="icon" data-icon="keys" data-tip="Show keyboard shortcuts" data-keys="?" aria-label="Show keyboard shortcuts"></button>
-<button id="reset" data-tip="Put every setting back"><span>Reset</span></button>
+<button id="undo" class="icon" data-icon="undo" data-tip="Undo" data-keys="Ctrl+Z" aria-label="Undo"></button>
+<button id="follow" class="icon extra" data-icon="follow" data-tip="Keep the camera with the drone" data-keys="C" aria-label="Keep the camera with the drone"></button>
+<button id="overview" class="icon extra" data-icon="overview" data-tip="Show the whole flight" data-keys="Home" aria-label="Show the whole flight"></button>
+<button id="help" class="icon extra" data-icon="help" data-tip="Show help" data-keys="?" aria-label="Show help"></button>
 </div>
 </header>
 <div id="work">
@@ -64,26 +62,34 @@
 <button id="side-toggle" class="icon" data-icon="panel" data-tip="Show or hide the sidebar" data-keys="S" aria-label="Sidebar"></button>
 </nav>
 </div>
-<dialog id="shortcuts" aria-labelledby="shortcuts-title">
-<form method="dialog"><h2 id="shortcuts-title">Keyboard shortcuts</h2><button>Close</button></form>
+<div id="menu" popover role="dialog" aria-label="Menu"></div>
+<template id="help-page">
+<h3>Mouse</h3>
+<dl>
+<dt>Drag</dt><dd>Look around</dd>
+<dt>Right-drag</dt><dd>Slide the view</dd>
+<dt>Scroll</dt><dd>Zoom</dd>
+<dt>Double-click</dt><dd>Break or repair a motor</dd>
+</dl>
+<h3>Keys</h3>
 <dl>
 <dt><kbd>Space</kbd></dt><dd>Play or pause</dd>
 <dt><kbd>R</kbd></dt><dd>Replay from the start</dd>
-<dt><kbd>Esc</kbd></dt><dd>Go back to the start and edit</dd>
-<dt><kbd>←</kbd><kbd>→</kbd></dt><dd>Step through the flight. Shift moves 1 s</dd>
-<dt><kbd>,</kbd><kbd>.</kbd></dt><dd>Jump to the last or next event</dd>
+<dt><kbd>Esc</kbd></dt><dd>Back to the start</dd>
+<dt><kbd>←</kbd><kbd>→</kbd></dt><dd>Step. Shift steps 1 s</dd>
+<dt><kbd>,</kbd><kbd>.</kbd></dt><dd>Last or next event</dd>
 <dt><kbd>[</kbd><kbd>]</kbd></dt><dd>Play slower or faster</dd>
-<dt><kbd>B</kbd></dt><dd>Break or repair the motor you point at or selected</dd>
-<dt><kbd>7</kbd><kbd>9</kbd><kbd>1</kbd><kbd>3</kbd></dt><dd>On the number pad, break or repair that corner's motor</dd>
+<dt><kbd>B</kbd></dt><dd>Break or repair this motor</dd>
+<dt><kbd>7</kbd><kbd>9</kbd><kbd>1</kbd><kbd>3</kbd></dt><dd>Number pad: break or repair a corner</dd>
 <dt><kbd>1</kbd><kbd>2</kbd></dt><dd>Select, Add area</dd>
 <dt><kbd>Delete</kbd></dt><dd>Remove the selected area</dd>
-<dt><kbd>Ctrl</kbd><kbd>Z</kbd></dt><dd>Undo. Ctrl+Y does it again</dd>
+<dt><kbd>Ctrl</kbd><kbd>Z</kbd></dt><dd>Undo. Ctrl+Y to redo</dd>
 <dt><kbd>C</kbd></dt><dd>Keep the camera with the drone</dd>
 <dt><kbd>F</kbd></dt><dd>Zoom to the selection</dd>
 <dt><kbd>Home</kbd></dt><dd>Show the whole flight</dd>
-<dt><kbd>S</kbd><kbd>G</kbd><kbd>L</kbd></dt><dd>Show or hide the sidebar, graph, live data</dd>
+<dt><kbd>S</kbd><kbd>G</kbd><kbd>L</kbd></dt><dd>Sidebar, graph, live data</dd>
 </dl>
-</dialog>
+</template>
 <div id="tip" role="tooltip"></div>
 <script type="module" src="/app.js"></script>
 </body>

@@ -1,4 +1,5 @@
 import { BLADE_HEIGHT, FEET, MOTOR_NAMES, MOTOR_PLACES } from "/drone.js";
+import { grown } from "/layout.js";
 import { add, createModel, paintsFor, spun, turn } from "/model.js";
 import { createRenderer, flatten, hexColor, multiply, place, stretch } from "/renderer.js";
 
@@ -13,6 +14,8 @@ const GRAVITY = 9.81;
 const PIECE_LIFE = 6;
 const AREA_HALF = 1;
 const NEW_RADIUS = 2;
+const WISPS = 380;
+const SMALLEST_AIR = 9;
 
 const minus = (a, b) => add(a, b, -1);
 const dot = (a, b) => a.reduce((sum, value, index) => sum + value * b[index], 0);
@@ -363,20 +366,18 @@ export function createViewport(canvas, labels, actions) {
     }
   }
 
-  function drawWind(strokes) {
-    const { wind, time } = scene;
-    const speed = Math.hypot(...wind);
+  function drawWind() {
+    const { travel, speed } = scene.air;
     if (speed < 0.3) return;
-    const box = limit(camera.distance * 1.3, 8, 34);
-    const long = limit(speed * 0.09, 0.15, 1.8);
-    const way = unit(wind);
-    for (let index = 0; index < 70; index++) {
-      const spot = [0.7549, 0.5698, 0.3247].map((step, axis) => {
-        const place = (((index + 1) * step * box + wind[axis] * time - camera.middle[axis] + box / 2) % box + box) % box;
-        return place - box / 2 + camera.middle[axis];
-      });
-      if (spot[2] > 0.1) strokes.push([spot, add(spot, way, long), [0.72, 0.84, 0.95, 0.3], 1.2]);
-    }
+    const box = limit(camera.distance * 1.5, 9, 70);
+    const seconds = limit(box / 34, 0.28, 1.1);
+    const past = new Float32Array(27);
+    for (let index = 0; index < 9; index++) past.set(travel((index / 8) * seconds), index * 3);
+    const level = Math.log2(box / SMALLEST_AIR);
+    const [low, share] = [Math.floor(level), level - Math.floor(level)];
+    [[low, 1 - share], [low + 1, share]].forEach(([step, weight]) => {
+      if (weight > 0.01) renderer.wind({ past, speed, weight, layer: step, box: SMALLEST_AIR * 2 ** step, middle: camera.middle, reach: lens.reach, count: WISPS });
+    });
   }
 
   function drawPieces(drone) {
@@ -416,7 +417,7 @@ export function createViewport(canvas, labels, actions) {
     if (labels.width !== wide || labels.height !== tall) Object.assign(labels, { width: wide, height: tall });
     pen.setTransform(ratio, 0, 0, ratio, 0, 0);
     pen.clearRect(0, 0, width, height);
-    pen.font = '600 12px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
+    pen.font = `600 ${12 * grown()}px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`;
     pen.textAlign = "center";
     pen.textBaseline = "middle";
     const write = (text, at, color, dy = 0) => {
@@ -429,10 +430,10 @@ export function createViewport(canvas, labels, actions) {
     };
     scene.areas.forEach(([side, forward, level], index) => {
       const picked = scene.selected.kind === "area" && scene.selected.index === index;
-      pen.font = '600 14px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
+      pen.font = `600 ${14 * grown()}px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`;
       write(String(index + 1), onScreen([side, forward, level]), picked ? "#ffb52e" : "#f5b81a", picked ? 16 : 0);
     });
-    pen.font = '600 12px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
+    pen.font = `600 ${12 * grown()}px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`;
     if (ghost) write(`${ghost[2].toFixed(1)} m high, ${ghost[3].toFixed(1)} m radius`, onScreen(ghost), "#ffb52e", -16);
     scene.events.forEach(({ text, spot }) => {
       const at = onScreen(spot);
@@ -465,7 +466,7 @@ export function createViewport(canvas, labels, actions) {
     }
     [-20, -10, 0, 10, 20].forEach((mark) => {
       const at = onScreen([mark, -EDGE, 0]);
-      if (at && at[2] > 9) { pen.font = '12px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif'; write(`${mark} m`, at, "#8fa9c4", 14); }
+      if (at && at[2] > 9) { pen.font = `${12 * grown()}px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`; write(`${mark} m`, at, "#8fa9c4", 14); }
     });
   }
 
@@ -496,9 +497,7 @@ export function createViewport(canvas, labels, actions) {
     drawAreas(strokes);
     renderer.lines(strokes);
     model.blur(drone, middle, scale, disc);
-    const air = [];
-    drawWind(air);
-    renderer.lines(air);
+    drawWind();
     drawGizmo();
     renderer.depth(false, true);
     drawLabels();
@@ -513,6 +512,7 @@ export function createViewport(canvas, labels, actions) {
       dirty = true;
     },
     get motorUnderPointer() { return hover?.kind === "motor" ? hover.index : null; },
+    blow(air) { if (scene) { scene.air = air; dirty = true; } },
     get busy() { return Boolean(grab); },
     update(next, follow) {
       if (scene && follow) camera.middle = add(camera.middle, minus(next.drone.spot, scene.drone.spot));

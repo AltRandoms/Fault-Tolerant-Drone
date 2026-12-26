@@ -142,6 +142,7 @@ export function createData(root, make, pick) {
 
   return {
     update,
+    get open() { return opened(); },
     toggle: () => open(!opened(), false),
     fit(wide, high) { Object.assign(room, { wide, high }); apply(); },
   };

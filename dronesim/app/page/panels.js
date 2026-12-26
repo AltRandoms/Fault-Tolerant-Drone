@@ -72,7 +72,7 @@ export function createPanels({ items, title, search, fields, groups, details }, 
   const picker = createPicker(make, (motor) => app.toggleMotor(motor));
   const values = () => app.values;
   const live = (node) => { node.dataset.live = ""; return node; };
-  const lock = make("button", { className: "lock", type: "button", innerHTML: ICONS.lock, onclick: () => app.stop() }, "Stop to edit");
+  const lock = make("button", { className: "lock", type: "button", innerHTML: ICONS.lock, ariaLabel: "Stop to edit", onclick: () => app.stop() }, make("span", { textContent: "Stop to edit" }));
   lock.dataset.tip = "Settings are locked during a flight";
   lock.dataset.keys = "Esc";
   search.after(lock);

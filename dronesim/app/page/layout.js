@@ -5,7 +5,8 @@ const START = { side: 356, outliner: 252, graph: 116, sideOpen: null, outlinerOp
 const HEADER = 44;
 const SMALLEST_VIEW = 260;
 
-export const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+export const calm = () => document.body.classList.contains("calm") || matchMedia("(prefers-reduced-motion: reduce)").matches;
+export const grown = () => (document.body.classList.contains("large") ? 1.15 : 1);
 
 export function recall(key) {
   try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; }
@@ -96,7 +97,7 @@ export function createLayout({ work, side, handles, toggles, onChange }) {
   Object.entries(toggles).forEach(([name, buttons]) => buttons.forEach((button) => button.addEventListener("click", () => open(name))));
   addEventListener("resize", () => apply(false));
 
-  return { open, apply, get sideOpen() { return state.sideOpen; } };
+  return { open, apply, get sideOpen() { return state.sideOpen; }, get graphOpen() { return state.graphOpen; } };
 }
 
 export function startTooltips(tip) {
