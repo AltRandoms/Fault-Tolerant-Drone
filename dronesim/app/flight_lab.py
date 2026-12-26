@@ -285,6 +285,7 @@ def simulate(values):
             for lifts, ages in zip(flight.powers, flight.wear)
         ],
         "wear": flight.wear[-1],
+        "ages": [[round(age, 3) for age in ages] for ages in flight.wear] if max(flight.wear[-1]) > 0 else None,
         "wind": [air[:3] for air in flight.wind],
         "impactTime": flight.impact_time,
         "impactSpeed": None,

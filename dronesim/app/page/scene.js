@@ -1,3 +1,5 @@
+const MODEL_SCALE = 0.55 / 0.124;
+
 function createScene(canvas, redraw) {
   const context = canvas.getContext("2d");
   const camera = { yaw: 0.3, pitch: 0.12, zoom: 1 };
@@ -37,7 +39,7 @@ function createScene(canvas, redraw) {
     const depth = distance + away * Math.cos(camera.pitch) - lift * Math.sin(camera.pitch);
     if (depth < 0.1) return null;
     const scale = (height * 1.75) / depth;
-    return [width / 2 + right * scale, height / 2 - up * scale];
+    return [width / 2 + right * scale, height / 2 - up * scale, scale];
   }
 
   function path(points, stroke, width, fill) {
@@ -56,37 +58,29 @@ function createScene(canvas, redraw) {
     });
   }
 
+  function cameraAt() {
+    const span = Math.max(view.tall, (view.wide * canvas.clientHeight) / canvas.clientWidth);
+    const distance = (span * 1.9) / camera.zoom;
+    const level = Math.cos(camera.pitch);
+    return [
+      view.x + distance * Math.sin(camera.yaw) * level,
+      (view.y || 0) - distance * Math.cos(camera.yaw) * level,
+      view.z + distance * Math.sin(camera.pitch),
+    ];
+  }
+
   function drawDrone(drone, size) {
     const tilt = (drone.tilt * Math.PI) / 180;
-    const height = drone.height + 0.12 * size;
     const forward = drone.forward || 0;
     const axes = drone.axes || [
       [Math.cos(tilt), 0, Math.sin(tilt)],
       [0, 1, 0],
       [-Math.sin(tilt), 0, Math.cos(tilt)],
     ];
-    const middle = [drone.side, forward, height];
-    const place = (x, y, z) => axes.map((row, index) => middle[index] + row[0] * x + row[1] * y + row[2] * z);
     context.globalAlpha = drone.faded ? 0.35 : 1;
     path(circle((x, y) => [drone.side + x, forward + y, 0], 0.55 * size), null, 0, "rgba(0, 0, 0, 0.45)");
-    path([[drone.side, forward, 0], [drone.side, forward, height]], "rgba(255, 255, 255, 0.14)", 1);
-    [[1, 1], [-1, 1], [-1, -1], [1, -1]].forEach(([sideX, sideY], motor) => {
-      const x = sideX * 0.55 * size;
-      const y = sideY * 0.55 * size;
-      const failed = drone.failed.includes(motor);
-      const power = drone.power[motor];
-      path([place(0, 0, 0), place(x, y, 0)], drone.color, 4);
-      path(circle((a, b) => place(x + a, y + b, 0), 0.38 * size), failed ? "#ff6b5e" : power > 0 ? drone.color : "#66727f", 2);
-      if (failed) {
-        const arm = 0.24 * size;
-        path([place(x - arm, y - arm, 0), place(x + arm, y + arm, 0)], "#ff6b5e", 3);
-        path([place(x - arm, y + arm, 0), place(x + arm, y - arm, 0)], "#ff6b5e", 3);
-      } else if (power > 0.001) {
-        path([place(x, y, 0), place(x, y, power * 2 * size)], "#ffffff", 2);
-      }
-    });
-    path(circle((a, b) => place(a, b, 0.05 * size), 0.2 * size), drone.color, 2, drone.color);
-    if (drone.axes) path([place(0, 0.2 * size, 0.05 * size), place(0, 0.75 * size, 0.05 * size)], "#f2d15c", 4);
+    path([[drone.side, forward, 0], [drone.side, forward, drone.height]], "rgba(255, 255, 255, 0.14)", 1);
+    droneModel.draw({ context, project, cameraAt }, { ...drone, forward, axes }, size * MODEL_SCALE);
     context.globalAlpha = 1;
   }
 
@@ -108,7 +102,9 @@ function createScene(canvas, redraw) {
   }
 
   return function draw(nextView, drones, target, wind) {
-    view = nextView;
+    const closeness = Math.max(0, 1 - 1 / camera.zoom);
+    const focus = nextView.focus ?? nextView.z;
+    view = { ...nextView, z: nextView.z + (focus - nextView.z) * closeness };
     const ratio = window.devicePixelRatio || 1;
     const width = Math.round(canvas.clientWidth * ratio);
     const height = Math.round(canvas.clientHeight * ratio);

@@ -12,6 +12,7 @@ let wanted = null;
 let beforeDrag = null;
 let retry = null;
 const visits = {};
+const turnsOf = new WeakMap();
 
 const drawScene = createScene(element("scene"), () => draw());
 
@@ -249,6 +250,42 @@ function frameAt(flight) {
   return frameOf(flight, clock);
 }
 
+function turnsAt(flight, frame) {
+  if (!turnsOf.has(flight)) turnsOf.set(flight, droneModel.propellerTurns(flight));
+  return turnsOf.get(flight)[frame];
+}
+
+function failedAt(flight, motor) {
+  return flight.failedAt ? flight.failedAt[motor] : flight.failureTime;
+}
+
+function snappedAt(flight, frame) {
+  if (flight.outcome !== "Crash" || flight.time[frame] < flight.impactTime) return [];
+  return [0, 1, 2, 3].filter((motor) => !flight.failed.includes(motor));
+}
+
+function breaksAt(flight, frame) {
+  const snapped = snappedAt(flight, frame);
+  return [...flight.failed, ...snapped].map((motor) => {
+    const crash = snapped.includes(motor);
+    const time = crash ? flight.impactTime : failedAt(flight, motor);
+    const start = Math.max(1, frameOf(flight, time));
+    const passed = flight.time[start] - flight.time[start - 1];
+    const speed = (list) => (list[start] - list[start - 1]) / passed;
+    const lean = (flight.tilt[start] * Math.PI) / 180;
+    return {
+      motor,
+      crash,
+      age: flight.time[frame] - time,
+      from: {
+        middle: [flight.side[start], flight.forward ? flight.forward[start] : 0, flight.height[start]],
+        speed: crash ? [0, 0, 0] : [speed(flight.side), flight.forward ? speed(flight.forward) : 0, speed(flight.height)],
+        axes: flight.axes ? flight.axes[start] : [[Math.cos(lean), 0, Math.sin(lean)], [0, 1, 0], [-Math.sin(lean), 0, Math.cos(lean)]],
+      },
+    };
+  });
+}
+
 function droneAt(flight, color, faded) {
   const frame = frameAt(flight);
   return {
@@ -258,7 +295,11 @@ function droneAt(flight, color, faded) {
     axes: flight.axes ? flight.axes[frame] : null,
     tilt: flight.tilt[frame],
     power: flight.power[frame],
-    failed: flight.failed.filter((motor) => flight.time[frame] >= (flight.failedAt ? flight.failedAt[motor] : flight.failureTime) - 1e-9),
+    failed: flight.failed.filter((motor) => flight.time[frame] >= failedAt(flight, motor) - 1e-9),
+    turns: turnsAt(flight, frame),
+    snapped: snappedAt(flight, frame),
+    wear: flight.ages ? flight.ages[frame] : null,
+    breaks: faded ? [] : breaksAt(flight, frame),
     color,
     faded,
   };
@@ -275,7 +316,7 @@ function draw() {
   const drones = [drone];
   if (lastResult && element("ghost").checked) drones.unshift(droneAt(lastResult, "#ffb454", true));
   const z = Math.max(6, drone.height - 2);
-  const view = { x: drone.side, y: drone.forward, z, tall: 16, wide: 20, top: Math.ceil(z + 8), size: 1.5, sideways: lab.key !== "up_and_down" };
+  const view = { x: drone.side, y: drone.forward, z, focus: Math.max(0.4, drone.height), tall: 16, wide: 20, top: Math.ceil(z + 8), size: 1.5, sideways: lab.key !== "up_and_down" };
   const frame = frameAt(result);
   drawScene(view, drones, result.target, result.wind?.[frame]);
 

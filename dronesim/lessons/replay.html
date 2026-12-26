@@ -48,6 +48,7 @@ const replay = __REPLAY__;
 const colors = ["#5ab0ff", "#ffb454", "#6fd39a", "#e58be0", "#ff7d6e", "#d8d36a"];
 const element = (id) => document.getElementById(id);
 const last = replay.time.length - 1;
+const turns = replay.drones.map((drone) => droneModel.propellerTurns({ time: replay.time, power: drone.power }));
 const top3d = Math.max(4, ...replay.drones.map((drone) => Math.max(...drone.height)));
 const size = Math.min(4, Math.max(1, top3d / 8));
 const spacing = 2.6 * size;
@@ -85,6 +86,7 @@ function draw() {
     tilt: 0,
     power: drone.power[frame],
     failed: [],
+    turns: turns[index][frame],
     color: colors[index % colors.length],
   })));
   element("scrub").value = frame;

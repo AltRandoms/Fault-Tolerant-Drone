@@ -18,6 +18,7 @@ from dronesim.engine.typical_drone import (
     max_motor_speed,
 )
 from dronesim.engine.wear import remaining_lift
+from dronesim.lessons import replay
 
 
 @pytest.fixture(scope="module")
@@ -36,7 +37,7 @@ def post(address, body):
         return json.load(response)
 
 
-@pytest.mark.parametrize("path", ["/", "/style.css", "/app.js", "/scene.js", "/labs"])
+@pytest.mark.parametrize("path", ["/", "/style.css", "/app.js", "/drone.js", "/scene.js", "/labs"])
 def test_the_app_serves_its_pages(address, path):
     with urllib.request.urlopen(address + path) as response:
         assert response.status == 200
@@ -246,3 +247,15 @@ def test_the_app_says_when_a_drone_is_too_damaged():
     stay = {"target_side": 0, "target_forward": 0, "told": "Told which motor"}
     assert "too damaged" in run("three_d", failure="Two opposite", **stay)["power_note"]
     assert "too damaged" not in run("three_d", failure="Front left", **stay)["power_note"]
+
+
+def test_wear_is_sent_over_time_so_the_propellers_can_show_it():
+    worn = run("three_d", worn=50)
+    assert len(worn["ages"]) == len(worn["time"])
+    assert worn["ages"][-1] == pytest.approx(worn["wear"], abs=0.001)
+    assert run("three_d")["ages"] is None
+
+
+def test_replays_include_the_drone_model():
+    assert "droneModel" in replay.TEMPLATE.read_text(encoding="utf-8")
+    assert "const droneModel" in (replay.PAGE / "drone.js").read_text(encoding="utf-8")
