@@ -10,7 +10,7 @@ const BOTTOM = 20;
 const SPACE = 7;
 const AHEAD = 0.5;
 const GAP = 10;
-const GUTTER = 186;
+const GUTTER = 222;
 const FILL = { one: 0.2, many: 0.07 };
 const known = new WeakMap();
 
@@ -31,31 +31,17 @@ function lastBefore(xs, x) {
 }
 
 function extents(ys) {
-  if (!known.has(ys)) {
-    const [lows, highs] = [new Float32Array(ys.length), new Float32Array(ys.length)];
-    let [low, high] = [Infinity, -Infinity];
-    ys.forEach((value, index) => {
-      low = Math.min(low, value);
-      high = Math.max(high, value);
-      [lows[index], highs[index]] = [low, high];
-    });
-    known.set(ys, { lows, highs });
-  }
+  if (!known.has(ys)) known.set(ys, ys.reduce(([low, high], value) => [Math.min(low, value), Math.max(high, value)], [Infinity, -Infinity]));
   return known.get(ys);
 }
 
-function scaleOf({ lines, low, high }, now, rows) {
-  let [from, to] = [low ?? Infinity, high ?? -Infinity];
-  lines.forEach(({ xs, ys }) => {
-    const last = lastBefore(xs, now);
-    if (last < 0) return;
-    const { lows, highs } = extents(ys);
-    from = Math.min(from, lows[last]);
-    to = Math.max(to, highs[last]);
+function scaleOf({ lines, low, high, span = 1 }, rows) {
+  let [from, to] = low === undefined ? [-span / 2, span / 2] : [low, high ?? low + span];
+  lines.forEach(({ ys }) => {
+    const [least, most] = extents(ys);
+    from = Math.min(from, least);
+    to = Math.max(to, most);
   });
-  if (!Number.isFinite(from)) from = 0;
-  if (!Number.isFinite(to)) to = from + 1;
-  if (to - from < 1) { to += 0.5; if (low === undefined) from -= 0.5; }
   const step = niceStep(to - from, rows);
   return { low: Math.floor(from / step + 1e-6) * step, high: Math.ceil(to / step - 1e-6) * step, step };
 }
@@ -180,7 +166,7 @@ export function createGraph(canvas, pick) {
     pen.lineWidth = 1;
     pen.stroke(card);
     const [upper, lower] = [top + SPACE + (narrow && roomy ? 13 * grown() : 0), top + tall - SPACE];
-    const { low, high, step } = scaleOf(lane, view.now, Math.max(1, Math.min(6, Math.floor((lower - upper) / (26 * grown())))));
+    const { low, high, step } = scaleOf(lane, Math.max(1, Math.min(6, Math.floor((lower - upper) / (26 * grown())))));
     const y = (value) => lower - ((value - low) / (high - low)) * (lower - upper);
     pen.font = type(400, "data", 11);
     pen.textAlign = "right";
@@ -255,7 +241,7 @@ export function createGraph(canvas, pick) {
     pen.clearRect(0, 0, width, height);
     pen.textBaseline = "middle";
     const narrow = width < NARROW * grown();
-    const left = (narrow ? 42 : 232) * grown();
+    const left = (narrow ? 42 : 268) * grown();
     box = { left, wide: width - left - 14, bottom: height - BOTTOM };
     const x = (value) => left + ((value - view.from) / (view.to - view.from)) * box.wide;
     const spot = over ? placeOf(over) : Math.min(view.head, view.now);

@@ -7,12 +7,12 @@ const one = (read) => (flight) => [read(flight)];
 const motors = (read) => (flight) => ORDER.map((motor) => read(flight).map((row) => row[motor] * 100));
 
 const CHANNELS = {
-  Height: { unit: "m", digits: 1, low: 0, series: one((flight) => flight.height) },
-  Speed: { unit: "m/s", digits: 1, low: 0, series: one((flight) => flight.sideSpeed.map((speed, frame) => Math.hypot(speed, flight.upSpeed[frame]))) },
-  Climb: { unit: "m/s", digits: 1, series: one((flight) => flight.upSpeed) },
-  Tilt: { unit: "°", digits: 0, low: 0, series: one((flight) => flight.tilt) },
-  Spin: { unit: "turns/s", digits: 1, series: one((flight) => flight.spin) },
-  Wind: { unit: "m/s", digits: 1, low: 0, series: one((flight) => flight.wind.map((wind) => Math.hypot(...wind))) },
+  Height: { unit: "m", digits: 1, low: 0, span: 10, series: one((flight) => flight.height) },
+  Speed: { unit: "m/s", digits: 1, low: 0, span: 5, series: one((flight) => flight.sideSpeed.map((speed, frame) => Math.hypot(speed, flight.upSpeed[frame]))) },
+  Climb: { unit: "m/s", digits: 1, span: 4, series: one((flight) => flight.upSpeed) },
+  Tilt: { unit: "°", digits: 1, low: 0, span: 20, series: one((flight) => flight.tilt) },
+  Spin: { unit: "turns/s", digits: 1, span: 2, series: one((flight) => flight.spin) },
+  Wind: { unit: "m/s", digits: 1, low: 0, span: 5, series: one((flight) => flight.wind.map((wind) => Math.hypot(...wind))) },
   Motors: { unit: "%", digits: 0, low: 0, high: 100, motors: true, tip: "Power of each motor", series: motors((flight) => flight.effort) },
   Spotter: { unit: "%", digits: 0, low: 0, high: 100, motors: true, tip: "Chance that each motor has failed", series: motors((flight) => flight.spotter.chances) },
 };
@@ -29,7 +29,7 @@ export function createTimeline(canvas, bar, seek) {
     const channel = CHANNELS[name];
     kept.series[name] ||= channel.series(flight);
     const lines = kept.series[name].map((ys, index) => ({
-      xs: flight.time, ys, color: channel.motors ? motorTone(ORDER[index]) : tone("blue"), faint: Boolean(channel.motors) && motor !== null && motor !== ORDER[index],
+      xs: flight.time, ys, color: channel.motors ? motorTone(ORDER[index]) : tone(`trace-${name.toLowerCase()}`), faint: Boolean(channel.motors) && motor !== null && motor !== ORDER[index],
     }));
     return { name, ...channel, lines };
   }

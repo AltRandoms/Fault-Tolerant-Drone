@@ -19,6 +19,8 @@
   --tone-drone: #7fafd9; --tone-motors: #d08b5b; --tone-pilot: #a797d3; --tone-route: #efc15e;
   --tone-wind: #67b3b8; --tone-wear: #a3b56b; --tone-look: #c98ab0; --tone-ground: #b8a183;
 
+  --trace-height: #5b9bd5; --trace-speed: #e39a5f; --trace-climb: #7cc48a; --trace-tilt: #d9c565; --trace-spin: #a797d3; --trace-wind: #58bfc4;
+
   --round: 4px; --round-large: 6px;
   --control: 30px; --line-row: 28px; --mini: 26px; --head: 36px; --fold: 32px; --header: 44px; --sheet: 56%;
   --lift: 0 6px 18px rgb(0 0 0 / 0.32);
