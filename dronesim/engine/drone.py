@@ -108,10 +108,10 @@ def with_unit_attitude(state):
 
 
 class FullPhysics:
-    def __init__(self, drones, device="cpu"):
+    def __init__(self, drones, device="cpu", dtype=torch.float64):
         def column(name):
             values = [getattr(drone, name) for drone in drones]
-            return torch.tensor(values, dtype=torch.float64, device=device)
+            return torch.tensor(values, dtype=dtype, device=device)
 
         self.mass = column("mass")[:, None]
         places = column("motor_places")
@@ -129,6 +129,7 @@ class FullPhysics:
         self.spin_drag = column("spin_drag")
         self.motor_delay = column("motor_delay")[:, None]
         self.instant = self.motor_delay == 0
+        self.gravity = torch.tensor([0, 0, GRAVITY], dtype=dtype, device=device)
 
     def motor_speed(self, state, command):
         return torch.where(self.instant, command.clamp(0, 1).sqrt(), state[:, 13:])
@@ -169,7 +170,7 @@ class FullPhysics:
             [body_force[:, :2] - sideways, (body_force[:, 2] + lift)[:, None]], dim=1
         )
         acceleration = (axes @ body_force[:, :, None])[:, :, 0] / self.mass
-        acceleration = acceleration - acceleration.new_tensor([0, 0, GRAVITY])
+        acceleration = acceleration - self.gravity
 
         propeller_momentum = self.propeller_inertia * (through_air * working).sum(dim=1)
         propeller_change = self.propeller_inertia * (
