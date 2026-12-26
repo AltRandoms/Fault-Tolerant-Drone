@@ -1,26 +1,56 @@
+import hashlib
+import http.client
 import json
 import sys
 import threading
+import time
+import urllib.request
 import webbrowser
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote
 
+import numpy as np
 import torch
 
 from dronesim.app import sandbox, settings
 from dronesim.app.trainer import RUNS, Trainer
 
 PORT = 8420
+LONGEST_REQUEST = 1_000_000
 PAGE = Path(__file__).parent / "page"
 KINDS = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".woff2": "font/woff2"}
-PAGES = {f"/{file.relative_to(PAGE).as_posix()}": file for file in PAGE.rglob("*") if file.suffix in KINDS}
-PAGES["/"] = PAGES.pop("/index.html")
+SOURCES = [file for file in sorted(PAGE.parents[1].rglob("*")) if file.suffix in (*KINDS, ".py", ".pt")]
+JSON = {"Content-Type": "application/json"}
+
+
+def fingerprint(*parts):
+    return hashlib.sha256(b"".join(parts)).hexdigest()[:16]
+
+
+def load_pages():
+    bodies = {f"/{file.relative_to(PAGE).as_posix()}": file.read_bytes() for file in PAGE.rglob("*") if file.suffix in KINDS}
+    links = "".join(f'<link rel="modulepreload" href="{path}">\n' for path in sorted(bodies) if path.endswith(".js"))
+    kinds = {path: f"{KINDS[Path(path).suffix]}; charset=utf-8" for path in bodies}
+    bodies["/index.html"] = bodies["/index.html"].replace(b"</head>", links.encode() + b"</head>")
+    pages = {path: (body, kinds[path], f'"{fingerprint(body)}"') for path, body in bodies.items()}
+    pages["/"] = pages.pop("/index.html")
+    return pages
+
+
+def compact(result):
+    long = {key: np.round(value, 6).tolist() for key, value in result.items() if isinstance(value, list) and len(value) > 100}
+    return json.dumps({**result, **long}, separators=(",", ":")).encode()
+
+
+PAGES = load_pages()
+SETTINGS = json.dumps(settings.describe()).encode()
+VERSION = fingerprint(*(file.read_bytes() for file in SOURCES))
 
 
 class FlightDesk:
-    def __init__(self, size=100):
+    def __init__(self, size=40):
         self.size = size
         self.lock = threading.Lock()
         self.finished = OrderedDict()
@@ -29,7 +59,7 @@ class FlightDesk:
         key = json.dumps(values, sort_keys=True)
         with self.lock:
             if key not in self.finished:
-                self.finished[key] = json.dumps(sandbox.run(values)).encode()
+                self.finished[key] = compact(sandbox.run(values))
             self.finished.move_to_end(key)
             if len(self.finished) > self.size:
                 self.finished.popitem(last=False)
@@ -58,18 +88,25 @@ class Server(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    def reply(self, status, body, kind="application/json"):
+    protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True
+    timeout = 60
+
+    def reply(self, status, body, kind="application/json", **headers):
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        for name, value in {"Cache_Control": "no-store", **headers}.items():
+            self.send_header(name.replace("_", "-"), value)
         self.end_headers()
         self.wfile.write(body)
 
     def do_GET(self):
         trainer = self.server.trainer
         if self.path == "/sandbox":
-            self.reply(200, json.dumps(settings.describe()).encode())
+            self.reply(200, SETTINGS)
+        elif self.path == "/version":
+            self.reply(200, json.dumps({"version": VERSION, "busy": trainer.working or trainer.measuring}).encode())
         elif self.path == "/training":
             self.reply(200, json.dumps(trainer.now()).encode())
         elif self.path == "/training/about":
@@ -77,34 +114,41 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path.startswith("/training/flights/"):
             self.send_flights(unquote(self.path).split("/")[3:])
         elif self.path in PAGES:
-            file = PAGES[self.path]
-            self.reply(200, file.read_bytes(), f"{KINDS[file.suffix]}; charset=utf-8")
+            self.send_page(*PAGES[self.path])
         else:
             self.reply(404, b'{"error": "Not found"}')
+
+    def send_page(self, body, kind, tag):
+        same = self.headers.get("If-None-Match") == tag
+        self.reply(304 if same else 200, b"" if same else body, kind, ETag=tag, Cache_Control="no-cache")
 
     def send_flights(self, names):
         try:
             run, number = names
-            self.reply(200, self.server.trainer.flights(run, number), "application/octet-stream")
+            body = self.server.trainer.flights(run, number)
+            self.reply(200, body, "application/octet-stream", Cache_Control="private, max-age=604800, immutable")
         except (OSError, ValueError):
             self.reply(404, b'{"error": "Not found"}')
 
     def do_POST(self):
         try:
-            if self.path not in ("/run", "/ground", "/training") or self.headers.get("Content-Type") != "application/json":
+            if self.path not in ("/run", "/ground", "/training", "/quit") or self.headers.get("Content-Type") != "application/json":
                 raise ValueError("Unknown request")
             length = int(self.headers.get("Content-Length", 0))
-            if length < 0:
+            if not 0 <= length <= LONGEST_REQUEST:
                 raise ValueError("Unknown request")
             wish = json.loads(self.rfile.read(length))
-            if self.path == "/run":
+            if self.path == "/quit":
+                self.reply(200, b"{}")
+                threading.Thread(target=self.server.shutdown).start()
+            elif self.path == "/run":
                 self.reply(200, DESK.run(wish))
             elif self.path == "/ground":
                 self.reply(200, json.dumps(sandbox.describe_ground(wish)).encode())
             else:
                 self.reply(200, json.dumps(self.server.trainer.ask(wish)).encode())
         except (AttributeError, KeyError, OverflowError, RecursionError, TypeError, ValueError) as problem:
-            self.reply(400, json.dumps({"error": str(problem)}).encode())
+            self.reply(400, json.dumps({"error": str(problem)}).encode(), Connection="close")
 
     def log_message(self, *details):
         pass
@@ -115,13 +159,45 @@ def make_server(port=PORT, runs=RUNS):
     return Server(("127.0.0.1", port), runs)
 
 
+def ask_running(address, path, body=None):
+    with urllib.request.urlopen(urllib.request.Request(address + path, body, JSON), timeout=3) as response:
+        return json.load(response)
+
+
+def open_server(address, port=PORT, runs=RUNS):
+    try:
+        return make_server(port, runs)
+    except OSError:
+        pass
+    try:
+        running = ask_running(address, "/version")
+        version, busy = running["version"], running["busy"]
+    except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+        print(f"Something else is using {address}, probably an older copy of this app.")
+        print("Press Ctrl+C in the window where it runs, then start this again.")
+        return None
+    if version == VERSION:
+        print(f"The app is already running, so I'm opening {address}")
+        webbrowser.open(address)
+        return None
+    if busy:
+        print("An older copy of the app is still training. Pause it there first, then start this again.")
+        return None
+    print("Replacing the older copy that was still running")
+    ask_running(address, "/quit", b"{}")
+    for _ in range(100):
+        try:
+            return make_server(port, runs)
+        except OSError:
+            time.sleep(0.1)
+    print("The older copy didn't stop. Close its window, then start this again.")
+    return None
+
+
 def main():
     address = f"http://127.0.0.1:{PORT}"
-    try:
-        server = make_server()
-    except OSError:
-        print(f"The app is probably already running, so I'm opening {address}")
-        webbrowser.open(address)
+    server = open_server(address)
+    if not server:
         return
     print(f"Drone app running at {address}")
     print("Press Ctrl+C here to stop it")
@@ -130,5 +206,7 @@ def main():
     try:
         server.serve_forever()
     except KeyboardInterrupt:
+        pass
+    finally:
         server.server_close()
         print("Stopped")

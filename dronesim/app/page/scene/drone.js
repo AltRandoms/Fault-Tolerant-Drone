@@ -3,7 +3,7 @@ export const MOTOR_PLACES = [[0.124, 0.124], [-0.124, 0.124], [-0.124, -0.124], 
 export const FEET = -0.066;
 export const BLADE_REACH = 0.108;
 export const BLADE_HEIGHT = 0.041;
-export const PAINTS = { white: 0, accent: 1, dark: 2, glass: 3, metal: 4 };
+const PAINTS = { white: 0, accent: 1, dark: 2, glass: 3, metal: 4 };
 
 const { white, accent, dark, glass, metal } = PAINTS;
 const CREASE = Math.cos((38 * Math.PI) / 180);

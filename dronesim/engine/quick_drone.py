@@ -66,6 +66,9 @@ def make_motion(drone):
     air_x, air_y, air_z = (0.5 * AIR_DENSITY * area for area in drone.drag_areas)
     drag_x, drag_y, drag_z = drone.spin_drag
     motors = [(*place, spin) for place, spin in zip(drone.motor_places, drone.motor_spins)]
+    mass, climb_loss, draft = drone.mass, drone.climb_loss, drone.hover_draft
+    propeller_drag, twist = drone.propeller_drag, drone.twist_per_thrust
+    sqrt = math.sqrt
 
     def motion(state, target, working, wind=(0.0, 0.0, 0.0, 0.0, 0.0)):
         _, _, _, speed_x, speed_y, speed_z, w, x, y, z, p, q, r = state[:13]
@@ -77,6 +80,7 @@ def make_motion(drone):
         above = xz * vx + yz * vy + zz * vz
         rise_x = zz * (xx * wind[3] + yx * wind[4])
         rise_y = zz * (xy * wind[3] + yy * wind[4])
+        roll, pitch = p - rise_y, q + rise_x
 
         lift = tip_x = tip_y = pulls = momentum = gained = carried = blades_total = 0.0
         motor_change = []
@@ -85,14 +89,15 @@ def make_motion(drone):
             motor_change.append(change)
             if on:
                 through_air = spin * speed * top + r
-                pull = lift_scale * through_air * abs(through_air)
                 blades = abs(through_air)
-                upward = max(above + (p - rise_y) * place_y - (q + rise_x) * place_x, -STEADY_DESCENT * blades)
+                pull = lift_scale * through_air * blades
+                upward = above + roll * place_y - pitch * place_x
+                slowest = -STEADY_DESCENT * blades
+                if upward < slowest:
+                    upward = slowest
                 hub_x, hub_y = ahead - r * place_y, across + r * place_x
-                thrust = pull * spin - drone.climb_loss * blades * upward
-                thrust += sideways_lift(
-                    drone.climb_loss, drone.hover_draft, blades, hub_x * hub_x + hub_y * hub_y
-                )
+                thrust = pull * spin - climb_loss * blades * upward
+                thrust += sideways_lift(climb_loss, draft, blades, hub_x * hub_x + hub_y * hub_y)
                 blades_total += blades
                 lift += thrust
                 tip_x += place_y * thrust
@@ -102,19 +107,18 @@ def make_motion(drone):
                 gained += spin * change
                 carried += propeller
 
-        speed = math.sqrt(vx * vx + vy * vy + vz * vz)
-        sideways = drone.propeller_drag * blades_total
+        speed = sqrt(vx * vx + vy * vy + vz * vz)
+        sideways = propeller_drag * blades_total
         push_x = -(air_x * speed + sideways) * ahead
         push_y = -(air_y * speed + sideways) * across
         push_z = lift - air_z * speed * above
-        mass = drone.mass
 
-        turning = math.sqrt(p * p + q * q + r * r)
+        turning = sqrt(p * p + q * q + r * r)
         spin_momentum = inertia_z * r + propeller * momentum
         torque_x = tip_x - drag_x * turning * p - (q * spin_momentum - r * inertia_y * q)
         torque_y = tip_y - drag_y * turning * q - (r * inertia_x * p - p * spin_momentum)
         torque_z = (
-            -drone.twist_per_thrust * pulls
+            -twist * pulls
             - propeller * gained * top
             - drag_z * turning * r
             - (inertia_y - inertia_x) * p * q

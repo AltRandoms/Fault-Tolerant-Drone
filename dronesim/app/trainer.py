@@ -49,6 +49,7 @@ class Trainer:
         self.gauge = None
         self.fitted = None
         self.gauge_folder = Path(runs) / "speed"
+        self.remembered = (None, None)
 
     @property
     def folder(self):
@@ -171,20 +172,39 @@ class Trainer:
             return "stopped"
         return "finished" if any(line["round"] >= plan.rounds and line["kind"] == "test" for line in log) else "paused"
 
+    def progress(self, folder):
+        try:
+            facts = (folder / "log.jsonl").stat()
+            key = (folder, facts.st_mtime_ns, facts.st_size)
+        except FileNotFoundError:
+            key = (folder, 0, 0)
+        remembered, known = self.remembered
+        if remembered != key:
+            log = read_log(folder)
+            known = read_plan(folder), log, self.history(log)
+            self.remembered = key, known
+        return known
+
+    @staticmethod
+    def history(log):
+        rounds = [line for line in log if line["kind"] == "round"]
+        tests = [line for line in log if line["kind"] == "test"]
+        return {
+            "score": [round(line["score"], 1) for line in rounds],
+            "crashed": [line["crashed"] for line in rounds],
+            "tests": [{key: line[key] for key in ("round", "score", "held", "crashed", "passed")} for line in tests],
+        }
+
     def now(self):
         folder = self.folder
         if not folder:
             return {"status": "none", **self.fit_now()}
-        plan, log = read_plan(folder), read_log(folder)
+        plan, log, history = self.progress(folder)
         status = self.status(folder, plan, log)
         answer = {"status": status, "run": folder.name, "plan": asdict(plan), **self.fit_now()}
         if status == "stopped":
             answer["problem"] = last_words(folder)
-        rounds = [line for line in log if line["kind"] == "round"]
-        answer["score"] = [round(line["score"], 1) for line in rounds]
-        answer["crashed"] = [line["crashed"] for line in rounds]
-        answer["tests"] = [{key: line[key] for key in ("round", "score", "held", "crashed", "passed")} for line in log if line["kind"] == "test"]
-        return answer
+        return {**answer, **history}
 
     def flights(self, run, number):
         folder = self.folder

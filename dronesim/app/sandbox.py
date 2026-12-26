@@ -1,4 +1,5 @@
 import math
+from itertools import takewhile
 
 import torch
 
@@ -75,6 +76,11 @@ def failure_steps(times):
     moments = sorted({time for time in times if time is not None})
     lost = [tuple(motor for motor in range(4) if times[motor] is not None and times[motor] <= moment) for moment in moments]
     return [Failure(motors, moment) for motors, moment in zip(lost, moments)]
+
+
+def foreseen(failure, duration):
+    steps = failure_steps([time if time <= duration else None for time in failure.times])
+    return list(takewhile(can_recover, steps))
 
 
 def describe_damage(drone, strengths, lost):
@@ -180,8 +186,12 @@ def run(values):
         flight = fly_quick(drone, start, recorder, values["duration"], failure, wear=wear, wind=wind, ground=ground, **realism)
         return flight, quit_times(flight, failure, wear), route.reached, recorder.rows
 
-    heard = []
+    heard = foreseen(failure, values["duration"]) if told else []
     flight, times, reached, rows = fly(heard)
+    happened = [guess for guess, step in takewhile(lambda pair: pair[0] == pair[1], zip(heard, failure_steps(times)))]
+    if happened != heard:
+        heard = happened
+        flight, times, reached, rows = fly(heard)
     while told:
         steps = failure_steps(times)
         if len(steps) <= len(heard) or not can_recover(steps[len(heard)]):

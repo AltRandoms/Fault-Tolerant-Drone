@@ -3,7 +3,7 @@ import { BLADE_HEIGHT, FEET, MOTOR_NAMES, MOTOR_PLACES } from "/scene/drone.js";
 import { faded, rgb, tone, type } from "/panels/theme.js";
 import { add, createModel, paintsFor, spun, turn } from "/scene/model.js";
 import { createTerrain } from "/scene/terrain.js";
-import { createRenderer, dropped, flatten, hexColor, multiply, place, stretch } from "/scene/renderer.js";
+import { createRenderer, dropped, flatten, multiply, place, stretch } from "/scene/renderer.js";
 
 const VIEW_ANGLE = (42 * Math.PI) / 180;
 const LEVEL = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];

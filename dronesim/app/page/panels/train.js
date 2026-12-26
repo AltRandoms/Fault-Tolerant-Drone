@@ -46,6 +46,7 @@ export function createTrain({ page, primary, over, phases, about, machine, field
   let watched = null;
   let replay = null;
   let shown = "";
+  let opened = false;
   let began = 0;
   let pointed = null;
   let timer = null;
@@ -199,6 +200,7 @@ export function createTrain({ page, primary, over, phases, about, machine, field
   }
 
   async function load() {
+    if (!opened) return;
     const test = watchedTest();
     const key = test ? `${run.run}/${test.round}` : "";
     if (key === shown) return;
@@ -372,7 +374,7 @@ export function createTrain({ page, primary, over, phases, about, machine, field
       words();
       await ask();
     },
-    enter() { if (facts) { restart(); ask(); draw(); } },
+    enter() { opened = true; if (facts) { restart(); load(); ask(); draw(); } },
     draw,
     describe: () => `Train, ${PHASES[0].name}`,
     moving: () => Boolean(replay),

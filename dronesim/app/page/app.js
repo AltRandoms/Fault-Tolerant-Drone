@@ -19,6 +19,7 @@ const HINTED = "drone-hinted";
 const SAVED = "drone-sandbox";
 const GROUND = ["ground", "ground_height", "ground_size", "ground_seed"];
 const BRUSHES = { Hill: { size: 9, height: 2 }, Dip: { size: 9, height: 2 }, Ridge: { size: 9, height: 3 }, Cliff: { size: 9, height: 3 }, Plateau: { size: 6, height: 3 }, Flat: { size: 4, height: 1 } };
+const GONE = "The app has stopped. Start app.py again and this page will reconnect by itself.";
 const TOOLS = ["select", "area", "ground"];
 const COMFORT = "drone-comfort";
 const element = (id) => document.getElementById(id);
@@ -121,7 +122,7 @@ const app = {
   stop: () => moveTo(0),
   setTool(tool) {
     if (tool !== "select" && app.locked()) { app.blocked(); return; }
-    viewport.letGo();
+    letGo();
     app.tool = tool;
     TOOLS.forEach((name) => element(`tool-${name}`).setAttribute("aria-pressed", name === tool));
     element("brushes").hidden = tool !== "ground";
@@ -410,7 +411,7 @@ function shapeLand() {
 }
 
 async function send(path, values) {
-  const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(values) });
+  const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(values) }).catch(() => { throw new Error(GONE); });
   const answer = await response.json().catch(() => { throw new Error("the app sent an answer this page can't read"); });
   if (!response.ok) throw new Error(answer.error);
   return answer;
@@ -433,8 +434,8 @@ async function calculate() {
       if (land !== flownOver) { flownOver = land; lastPath = null; show(); }
     } catch (problem) {
       if (wanted) { wanted.play ||= job.play; wanted.fit ||= job.fit; continue; }
-      if (problem instanceof TypeError) {
-        say("The app has stopped. Start app.py again and this page will reconnect by itself.", "crashed");
+      if (problem.message === GONE) {
+        say(GONE, "crashed");
         retry = setTimeout(() => run(job), 2000);
       } else {
         say(`That flight could not run: ${problem.message}`, "crashed");
@@ -735,6 +736,12 @@ function arrange({ right, bottom, glide }) {
   if (sandbox) panels.marks();
 }
 
+function stuck(problem) {
+  console.error(problem);
+  element("stage").replaceChildren(make("p", { className: "failed", textContent: "The page couldn't start. Stop app.py with Ctrl+C, start it again, then reload this page." }));
+  say("The page couldn't start", "crashed", String(problem?.message || problem));
+}
+
 async function open() {
   if (!viewport) {
     element("stage").replaceChildren(make("p", { className: "failed", textContent: "This browser can't draw the 3D scene. Turn on hardware acceleration in its settings, then reload." }));
@@ -744,7 +751,7 @@ async function open() {
     sandbox = await (await fetch("/sandbox")).json();
   } catch {
     say("The app isn't running. Start app.py and this page will connect by itself.", "crashed");
-    setTimeout(open, 2000);
+    setTimeout(() => open().catch(stuck), 2000);
     return;
   }
   const wishes = recall(COMFORT);
@@ -753,9 +760,9 @@ async function open() {
   const saved = recall(SAVED);
   const own = sandbox.settings.filter((item) => usable(item, saved.values?.[item.key])).map((item) => [item.key, kept(item, saved.values[item.key])]);
   app.values = { ...defaults(), ...(saved.values ? Object.fromEntries(own) : sandbox.presets["Fly a route"]) };
-  if (ACCENTS[saved.look?.accent]) app.look.accent = saved.look.accent;
+  if (Object.hasOwn(ACCENTS, saved.look?.accent)) app.look.accent = saved.look.accent;
   if (saved.look?.size >= 1 && saved.look.size <= 8) app.look.size = saved.look.size;
-  if (METRICS[saved.metric]) metric = saved.metric;
+  if (Object.hasOwn(METRICS, saved.metric)) metric = saved.metric;
   settled = JSON.stringify(app.values);
   showHistory();
   element("metric").replaceChildren(...Object.keys(METRICS).map((name) => make("option", { value: name, textContent: name })));
@@ -781,4 +788,4 @@ async function open() {
   await train.setup();
 }
 
-open();
+open().catch(stuck);
