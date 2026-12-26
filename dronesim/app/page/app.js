@@ -9,7 +9,7 @@ import { fontsReady } from "/panels/theme.js";
 import { METRICS, createTimeline } from "/panels/timeline.js";
 import { createViewport } from "/scene/viewport.js";
 
-const ACCENTS = { Red: "#e0312a", Blue: "#1f7fe8", Orange: "#f08a13", Green: "#25a65a" };
+const ACCENTS = { Red: "#a94f3f", Blue: "#52748a", Orange: "#b67c45", Green: "#6d8762" };
 const SAVED = "drone-sandbox";
 const COMFORT = "drone-comfort";
 const element = (id) => document.getElementById(id);

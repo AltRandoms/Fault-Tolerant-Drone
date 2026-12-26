@@ -10,7 +10,7 @@ const AXIS_COLORS = AXES.map(rgb);
 const AREA = rgb("amber");
 const REACHED = rgb("green");
 const PICKED = rgb("blue");
-const COMPASS = { size: 24, inset: 46, smallest: 420 };
+const COMPASS = { size: 26, inset: 42, letter: 8, smallest: 420 };
 const GLIDE = 200;
 const EDGE = 20;
 const GRAVITY = 9.81;
@@ -33,7 +33,7 @@ function arrowMesh(axis) {
     const spot = [along, radius * Math.cos(angle), radius * Math.sin(angle)];
     return [0, 1, 2].map((index) => spot[(index - axis + 3) % 3]);
   };
-  const rings = [[0, 0.16], [0.018, 0.16], [0.018, 0.78], [0.065, 0.78], [0, 1]];
+  const rings = [[0, 0.16], [0.009, 0.16], [0.009, 0.86], [0.032, 0.86], [0, 1]];
   const numbers = [];
   rings.slice(1).forEach(([radius, along], level) => {
     for (let step = 0; step < steps; step++) {
@@ -340,10 +340,10 @@ export function createViewport(canvas, labels, actions) {
       const picked = index === -1 || (scene.selected.kind === "area" && scene.selected.index === index);
       const passed = scene.reached[index];
       const color = picked ? PICKED : passed ? REACHED : AREA;
-      const alpha = passed ? 0.03 : 0.08;
+      const alpha = passed ? 0.02 : 0.045;
       const middle = [side, forward, height];
       renderer.draw(disc, stretch(radius, radius, 1, middle), { color: [...color, alpha], side: "both" });
-      renderer.draw(wall, stretch(radius, radius, AREA_HALF, middle), { color: [...color, picked ? 0.06 : 0.03], side: "both" });
+      renderer.draw(wall, stretch(radius, radius, AREA_HALF, middle), { color: [...color, picked ? 0.03 : 0.012], side: "both" });
       const ring = (level, share, wide) => {
         for (let step = 0; step < 48; step++) {
           const [a, b] = [step, step + 1].map((at) => (at / 48) * Math.PI * 2);
@@ -353,7 +353,7 @@ export function createViewport(canvas, labels, actions) {
           ]);
         }
       };
-      ring(height, passed ? 0.45 : 0.95, picked ? 2.5 : 1.6);
+      ring(height, passed ? 0.45 : 0.9, picked ? 1.7 : 1.1);
       ring(0.01, 0.28, 1);
       strokes.push([[side, forward, 0], middle, [...color, 0.35], 1]);
     });
@@ -366,7 +366,7 @@ export function createViewport(canvas, labels, actions) {
     if (!path) return;
     for (let index = 1; index < path.length; index++) {
       const flown = path[index].frame <= frame;
-      strokes.push([path[index - 1].spot, path[index].spot, flown ? [...accent, 0.95] : [1, 1, 1, 0.42], flown ? 2.4 : 1.4]);
+      strokes.push([path[index - 1].spot, path[index].spot, flown ? [...accent, 0.95] : [1, 1, 1, 0.42], flown ? 1.7 : 1.1]);
     }
   }
 
@@ -435,16 +435,11 @@ export function createViewport(canvas, labels, actions) {
     };
     scene.areas.forEach(([side, forward, level, radius], index) => {
       const picked = scene.selected.kind === "area" && scene.selected.index === index;
-      const toward = unit([lens.eye[0] - side, lens.eye[1] - forward, 0]);
-      const spot = onScreen(add([side, forward, level], toward, radius))?.slice(0, 2);
-      if (!spot) return;
-      pen.fillStyle = tone(picked ? "blue" : scene.reached[index] ? "green" : "amber");
-      pen.beginPath();
-      pen.arc(...spot, 9, 0, Math.PI * 2);
-      pen.fill();
+      const rim = Array.from({ length: 24 }, (_, step) => (step / 24) * Math.PI * 2).map((angle) => onScreen([side + radius * Math.cos(angle), forward + radius * Math.sin(angle), level]));
+      if (rim.includes(null)) return;
+      const lowest = rim.reduce((low, at) => (at[1] > low[1] ? at : low));
       pen.font = type(500, "data");
-      pen.fillStyle = tone("on-blue");
-      pen.fillText(String(index + 1), spot[0], spot[1] + 0.5);
+      write(String(index + 1), lowest, tone(picked ? "blue-light" : scene.reached[index] ? "green" : "amber"), 11);
     });
     pen.font = type(500);
     if (ghost) write(`${ghost[2].toFixed(1)} m high, ${ghost[3].toFixed(1)} m radius`, onScreen(ghost), tone("blue-light"), -16);
@@ -497,13 +492,18 @@ export function createViewport(canvas, labels, actions) {
     LEVEL.map((way, axis) => ({ axis, depth: dot(way, lens.ahead), tip: [x + dot(way, lens.right) * COMPASS.size, y - dot(way, lens.up) * COMPASS.size] }))
       .sort((a, b) => b.depth - a.depth)
       .forEach(({ axis, tip }) => {
+        const [across, down] = [tip[0] - x, tip[1] - y];
+        const long = Math.hypot(across, down);
         pen.strokeStyle = pen.fillStyle = tone(AXES[axis]);
-        pen.lineWidth = 2;
+        pen.lineWidth = 1.25;
         pen.beginPath(); pen.moveTo(x, y); pen.lineTo(...tip); pen.stroke();
-        pen.beginPath(); pen.arc(...tip, 7.5, 0, Math.PI * 2); pen.fill();
-        pen.fillStyle = tone("on-blue");
-        pen.font = type(500, "data");
-        pen.fillText("XYZ"[axis], tip[0], tip[1] + 0.5);
+        if (long < COMPASS.letter) return;
+        pen.font = type(400, "data");
+        const spot = [tip[0] + (across / long) * COMPASS.letter, tip[1] + (down / long) * COMPASS.letter];
+        pen.strokeStyle = faded("field", 0.85);
+        pen.lineWidth = 3;
+        pen.strokeText("XYZ"[axis], ...spot);
+        pen.fillText("XYZ"[axis], ...spot);
       });
   }
 

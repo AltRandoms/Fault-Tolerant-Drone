@@ -15,7 +15,7 @@ export const METRICS = {
 };
 
 const PADDING = { left: 46, right: 16, top: 22, bottom: 20 };
-const UNFLOWN = 0.42;
+const UNFLOWN = 0.62;
 
 function niceStep(span, count) {
   const rough = span / count;
