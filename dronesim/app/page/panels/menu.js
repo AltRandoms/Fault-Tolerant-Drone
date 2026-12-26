@@ -2,7 +2,7 @@ import { ICONS } from "/panels/icons.js";
 import { make } from "/panels/fields.js";
 
 const GROUPS = {
-  "Fly": ["Hover", "Fly a route", "Land", "Start tilted", "Turn on the spot", "Spinning top"],
+  "Fly": ["Hover", "Fly a route", "Land", "Land on hills", "Start tilted", "Turn on the spot", "Spinning top"],
   "Break motors": ["Lose one motor", "Lose two opposite", "Lose one side", "Lose every motor"],
   "Recover": ["Recover from one", "Recover from two", "Recover on a route", "Recover in wind", "Land on two motors"],
   "Wind and wear": ["Calm day", "Windy day", "Sudden gust", "One weak motor", "Wear out"],

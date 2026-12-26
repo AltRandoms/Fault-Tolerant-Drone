@@ -16,6 +16,7 @@ export const ICONS = {
   pilot: outline('<path class="face" d="m12 11.5 8.5 3.7L12 19l-8.5-3.8z"/><path d="M3.5 15.2v2.3L12 21.3l8.5-3.8v-2.3M12 19v2.3M12 15.2V8.6"/><circle cx="12" cy="5.6" r="3"/>'),
   route: outline('<ellipse class="face" cx="6.5" cy="18.5" rx="4" ry="2"/><ellipse class="face" cx="17.5" cy="5.5" rx="4" ry="2"/><path d="M6.5 18.5c0-7 11-5 11-13"/>'),
   area: outline('<ellipse class="face" cx="12" cy="6.5" rx="8.5" ry="3.5"/><path d="M12 6.5v12.3"/><ellipse cx="12" cy="18.8" rx="4.5" ry="1.9"/>'),
+  ground: outline('<path class="face" d="M2.5 15.5C6 15 7 8 10 8s3.5 4.5 5.5 4.5S18.5 10.5 21.5 10.5V16L12 21z"/><path d="M2.5 15.5 12 21l9.5-5M12 21v-8.5"/>'),
   wind: outline('<path d="M4 3v18M4 5.2l3.3-1M4 11.8l3.3 1"/><ellipse class="face" cx="7.3" cy="8.5" rx="1.7" ry="4.3"/><path d="M7.3 4.2 20 7.5M7.3 12.8 20 12M12 5.4c1 1.6 1 5.5 0 7.1"/><ellipse cx="20" cy="9.75" rx="1" ry="2.25"/>'),
   wear: outline('<ellipse class="face" cx="12" cy="5" rx="6.5" ry="2.2"/><path d="M5.5 5c0 4.2 5.5 4.8 5.5 7s-5.5 2.8-5.5 7M18.5 5c0 4.2-5.5 4.8-5.5 7s5.5 2.8 5.5 7"/><path d="M5.5 19c0 1.2 2.9 2.2 6.5 2.2s6.5-1 6.5-2.2"/><path d="M9 18.2 12 16l3 2.2"/>'),
   look: outline('<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12c0 1.9 3.8 3.4 8.5 3.4s8.5-1.5 8.5-3.4"/><path class="face" d="M12 3.5c-2.3 0-4.1 3.8-4.1 8.5s1.8 8.5 4.1 8.5C7.3 20.5 3.5 16.7 3.5 12S7.3 3.5 12 3.5z"/>'),
@@ -51,6 +52,10 @@ export const PICTURES = {
   Land: picture(`${beside(9)}${faint("M30 15v13")}<path d="M12 35h36M25.5 25l4.5 5 4.5-5"/>`),
   "Where it flies": picture(`${faint("M3 35C5 20 11 15 21 16")}${above(33, 18, 85)}${ahead(33, 18, 85)}`),
   "Straight ahead": picture(`${faint("M3 35C5 22 13 20 26 24")}${above(38, 25, 0)}${ahead(38, 25, 0)}`),
+  Flat: picture('<path d="M4 25h52"/><path class="faint" d="M10 31h40"/>'),
+  Hills: picture('<path d="M4 29c8 0 9-14 18-14s9 10 16 10 8-7 18-7"/><path class="faint" d="M10 34h40"/>'),
+  Ridges: picture('<path d="M4 29 17 11l8 13 10-15 9 14 4-5 8 11"/><path class="faint" d="M10 34h40"/>'),
+  Rough: picture('<path d="M4 28l4-3 3 2 5-9 4 3 4-6 5 8 3-3 5 6 5-4 4 3 5-7 5 5"/><path class="faint" d="M10 34h40"/>'),
   "Not told": picture(`${above(21, 19, 0, 'class="gone"')}${mark("?", 45)}`),
   "Told which motor": picture(`${above(21, 19, 0, 'class="known"')}${mark("!", 45)}`),
 };

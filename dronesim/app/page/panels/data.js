@@ -1,6 +1,6 @@
 import { MOTOR_NAMES } from "/scene/drone.js";
 import { ICONS } from "/panels/icons.js";
-import { dragged, recall, remember } from "/panels/layout.js";
+import { dragged, grown, recall, remember, short } from "/panels/layout.js";
 
 const SAVED = "drone-data";
 const WIDTHS = [184, 620];
@@ -59,8 +59,9 @@ export function createData(root, make, pick) {
   const room = { wide: Infinity, high: Infinity };
   let latest = null;
   let choosing = false;
+  let peeking = false;
 
-  const opened = () => state.open ?? room.wide >= 620;
+  const opened = () => (short() ? peeking : state.open ?? room.wide >= 620);
 
   const button = (icon, label) => {
     const node = make("button", { className: "icon small", type: "button", innerHTML: ICONS[icon] });
@@ -115,7 +116,7 @@ export function createData(root, make, pick) {
   }
 
   function apply() {
-    const width = Math.max(WIDTHS[0], Math.min(WIDTHS[1], room.wide - 2 * EDGE, state.width));
+    const width = Math.max(WIDTHS[0], Math.min(WIDTHS[1], room.wide - 2 * EDGE, state.width === 224 ? 224 * grown() : state.width));
     card.style.width = `${width}px`;
     outputs.forEach(({ name, row }) => { row.hidden = !state.show.includes(name); });
     gauges.hidden = !state.show.includes(MOTORS);
@@ -135,7 +136,7 @@ export function createData(root, make, pick) {
   }
 
   let travelled = false;
-  const open = (value, focus = true) => { travelled = false; state.open = value; keep(); apply(); if (focus) (value ? shrink : chip).focus({ preventScroll: true }); };
+  const open = (value, focus = true) => { travelled = false; if (short()) peeking = value; else state.open = value; keep(); apply(); if (focus) (value ? shrink : chip).focus({ preventScroll: true }); };
   shrink.onclick = () => open(false);
   choose.onclick = () => { choosing = !choosing; apply(); };
   const moving = {
@@ -186,6 +187,7 @@ export function createData(root, make, pick) {
       pickReading(SPOTTER, on);
     },
     get open() { return opened(); },
+    get beside() { return opened() && state.x < 60 && room.wide > 700 ? card.offsetWidth + EDGE : 0; },
     toggle: () => open(!opened(), false),
     fit(wide, high) { Object.assign(room, { wide, high }); apply(); },
   };

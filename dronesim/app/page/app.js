@@ -14,8 +14,10 @@ import { VIEWS, idle } from "/scene/crowd.js";
 import { createViewport } from "/scene/viewport.js";
 
 const ACCENTS = { Red: "#e0312a", Blue: "#1f7fe8", Orange: "#f08a13", Green: "#25a65a" };
-const TOOLBAR = 50;
+const TOUCH = matchMedia("(pointer: coarse)").matches;
+const HINTED = "drone-hinted";
 const SAVED = "drone-sandbox";
+const GROUND = ["ground", "ground_height", "ground_size", "ground_seed"];
 const COMFORT = "drone-comfort";
 const element = (id) => document.getElementById(id);
 
@@ -39,7 +41,9 @@ let wasLocked = false;
 let warning = null;
 let notice = "";
 let waitingLong = false;
+let hinted = recall(HINTED).done === true;
 let drift = [0, 0, 0];
+let land = "";
 let hiddenEdges = { right: 0, bottom: 0 };
 const comfort = { calm: false, strong: false, large: false };
 const effects = { wind: true, path: true, blur: true, pieces: true };
@@ -53,6 +57,7 @@ const app = {
   look: { accent: "Red", size: 3 },
   accents: ACCENTS,
   views: VIEWS,
+  gentle: 1,
   moving: (where) => (where === "train" ? train.moving() : where !== "sandbox" && !calm()),
   poses(where, now) {
     if (where === "train") return train.poses(now);
@@ -63,6 +68,8 @@ const app = {
   locked: () => Boolean(result) && (playing || clock > 0),
   blocked(text = "Editing is locked during a flight. Press Esc to go back to the start.") {
     notice = text;
+    element("alert").textContent = "";
+    setTimeout(() => { element("alert").textContent = text; }, 50);
     clearTimeout(warning);
     warning = setTimeout(() => { warning = null; show(); }, 2600);
     show();
@@ -180,6 +187,12 @@ const app = {
     app.selected = { kind: "area", index: to };
     app.set({ route });
   },
+  moved() {
+    if (hinted) return;
+    hinted = true;
+    remember(HINTED, { done: true });
+    show();
+  },
   liftDrone(spot) {
     app.moveDrone(spot);
   },
@@ -193,6 +206,7 @@ const app = {
 const round = (value, step) => Number((Math.round(value / step) * step).toFixed(2));
 const setting = (key) => sandbox.settings.find((item) => item.key === key);
 const defaults = () => Object.fromEntries(sandbox.settings.map((item) => [item.key, item.default]));
+const onGround = ([side, forward, height]) => [side, forward, height + viewport.groundAt(side, forward)];
 const lastTime = () => result.time[result.time.length - 1];
 
 const accent = () => hexColor(ACCENTS[app.look.accent]);
@@ -202,7 +216,7 @@ const panels = createPanels({ items: element("items"), title: element("details-t
 const data = createData(element("data"), make, (motor) => app.openMotor(motor));
 startTooltips(element("tip"));
 const train = createTrain({
-  page: element("train"), primary: element("train-play"), over: element("train-over"), phases: element("phases"), about: element("phase"), fields: element("train-fields"), card: element("train-card"),
+  page: element("train"), primary: element("train-play"), over: element("train-over"), phases: element("phases"), about: element("phase"), machine: element("train-hardware"), fields: element("train-fields"), card: element("train-card"),
   status: element("train-status"), note: element("train-note"), watching: element("watching"), newest: element("newest"), graph: element("train-graph"), lamp: element("train-lamp"),
 }, { viewport, accent, refreshSwitch: (busy) => { element("busy").hidden = !busy; } });
 const sections = createSections({
@@ -247,7 +261,12 @@ function save() {
 function usable(item, value) {
   if (item.type === "slider") return Number.isFinite(value) && value >= item.low && value <= item.high;
   if (item.type === "choice") return item.options.includes(value);
-  return Array.isArray(value) && value.length <= item.most && value.every((area) => Array.isArray(area) && area.length === item.limits.length && area.every((number, at) => Number.isFinite(number) && number >= item.limits[at][0] && number <= item.limits[at][1]));
+  return Array.isArray(value) && value.length <= item.most;
+}
+
+function kept(item, value) {
+  if (item.type !== "areas") return value;
+  return value.filter((area) => Array.isArray(area) && area.length === item.limits.length && area.every((number, at) => Number.isFinite(number) && number >= item.limits[at][0] && number <= item.limits[at][1]));
 }
 
 function showScenario() {
@@ -315,24 +334,41 @@ function run({ play = false, fit = false } = {}) {
   if (!calculating) calculate();
 }
 
+async function send(path, values) {
+  const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(values) });
+  const answer = await response.json().catch(() => { throw new Error("the app sent an answer this page can't read"); });
+  if (!response.ok) throw new Error(answer.error);
+  return answer;
+}
+
+async function groundFor(values) {
+  const key = JSON.stringify(values.ground === "Flat" ? "Flat" : GROUND.map((name) => values[name]));
+  return key === land ? null : { key, facts: await send("/ground", Object.fromEntries(GROUND.map((name) => [name, values[name]]))) };
+}
+
 async function calculate() {
   calculating = true;
   while (wanted) {
     const job = wanted;
     wanted = null;
-    const slow = setTimeout(() => { waitingLong = true; element("status").textContent = "Calculating the flight"; show(); }, 300);
+    const slow = setTimeout(() => { waitingLong = true; say("Calculating the flight"); show(); }, 300);
     try {
-      const response = await fetch("/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(job.values) });
-      const answer = await response.json();
-      if (!response.ok) throw new Error(answer.error);
+      const [answer, ground] = await Promise.all([send("/run", job.values), groundFor(job.values)]);
+      if (ground) {
+        land = ground.key;
+        app.gentle = ground.facts.gentle;
+        viewport.shape(ground.facts);
+        panels.refresh();
+      }
       accept(answer, job);
+      if (ground) { lastPath = null; show(); }
     } catch (problem) {
       if (wanted) { wanted.play ||= job.play; wanted.fit ||= job.fit; continue; }
       if (problem instanceof TypeError) {
-        element("status").textContent = "The app has stopped. Start app.py again and this page will reconnect by itself.";
+        say("The app has stopped. Start app.py again and this page will reconnect by itself.", "crashed");
         retry = setTimeout(() => run(job), 2000);
       } else {
-        element("status").textContent = `That flight could not run: ${problem.message}`;
+        say(`That flight could not run: ${problem.message}`, "crashed");
       }
     } finally {
       clearTimeout(slow);
@@ -360,15 +396,20 @@ function accept(answer, job) {
   show();
 }
 
+function say(text, lamp = "", note = "") {
+  element("status").textContent = element("status").dataset.tip = text;
+  element("lamp").className = `lamp ${lamp}`;
+  element("note").textContent = element("note").dataset.tip = note;
+}
+
 function describe() {
   const { impactTime, impactSpeed, outcome, problems, power_note: note } = result;
   const lowest = Math.min(...result.height);
+  const reasons = problems.map((problem) => (problem === "ground too steep" ? `ground too steep, ${result.slope.toFixed(0)}°` : problem));
   const strong = impactTime === null
     ? `Still flying after ${lastTime().toFixed(0)} s, never below ${lowest.toFixed(1)} m`
-    : `${outcome} after ${impactTime.toFixed(1)} s at ${impactSpeed.toFixed(1)} m/s${problems.length ? `: ${problems.join(", ")}` : ""}`;
-  element("status").textContent = element("status").dataset.tip = strong;
-  element("lamp").className = `lamp ${impactTime === null ? "flying" : outcome === "Crash" ? "crashed" : "landed"}`;
-  element("note").textContent = element("note").dataset.tip = note;
+    : `${outcome} after ${impactTime.toFixed(1)} s at ${impactSpeed.toFixed(1)} m/s${reasons.length ? `: ${reasons.join(", ")}` : ""}`;
+  say(strong, impactTime === null ? "flying" : outcome === "Crash" ? "crashed" : "landed", note);
 }
 
 function airNow() {
@@ -407,7 +448,7 @@ function show() {
     panels.refresh();
   }
   const now = between(result, clock);
-  const spot = waiting ? [values.start_side, values.start_forward, values.height] : now.spot;
+  const spot = waiting ? onGround([values.start_side, values.start_forward, values.height]) : now.spot;
   viewport.update({
     drone: {
       spot,
@@ -452,12 +493,15 @@ function show() {
   element("hint").textContent = warning && !waiting ? notice
     : waitingLong && !waiting ? "Working out what happens next" : app.tool === "area" ? "Click to add an area, or drag to set its size. Press 1 when you are done."
     : selected.kind === "motor" ? "Double-click a motor to break or repair it."
-      : waiting ? "Drag the drone or an arrow to move it. Drag empty space to look around, scroll to zoom." : "";
+      : waiting && !hinted ? `Drag the drone or an arrow to move it. Drag empty space to look around, ${TOUCH ? "pinch" : "scroll"} to zoom.` : "";
+  element("hint").hidden = !element("hint").textContent;
 }
 
 function fitView() {
-  const route = app.values.mode === "Autopilot" ? app.values.route.map((area) => area.slice(0, 3)) : [];
-  viewport.showAll([[app.values.start_side, app.values.start_forward, app.values.height], ...route]);
+  const route = app.values.mode === "Autopilot" ? app.values.route.flatMap(([side, forward, height, radius]) => [[-radius, 0], [radius, 0], [0, -radius], [0, radius]].map(([x, y]) => [...onGround([side, forward, height]).map((value, axis) => value + [x, y, 0][axis])])) : [];
+  const end = result ? spotAt(result, result.time.length - 1) : [0, 0, 99];
+  const near = Math.max(Math.abs(end[0]), Math.abs(end[1])) <= 30 && end[2] <= 40;
+  viewport.showAll([onGround([app.values.start_side, app.values.start_forward, app.values.height]), ...route, ...(near ? [end] : [])], data.beside);
 }
 
 function setPlaying(value) {
@@ -516,7 +560,7 @@ function setFollow(value) {
 }
 
 element("tool-select").onclick = () => app.setTool("select");
-element("tool-area").onclick = () => app.setTool("area");
+element("tool-area").onclick = () => app.setTool(app.tool === "area" ? "select" : "area");
 element("play").onclick = togglePlay;
 element("stop").onclick = () => moveTo(0);
 element("follow").onclick = () => { setFollow(!app.follow); save(); };
@@ -577,6 +621,9 @@ document.addEventListener("keydown", (event) => {
     1: () => app.setTool("select"),
     2: () => app.setTool("area"),
     f: () => viewport.focus(),
+    "+": () => viewport.zoom(1 / 1.2),
+    "=": () => viewport.zoom(1 / 1.2),
+    "-": () => viewport.zoom(1.2),
     Home: fitView,
     s: () => layout.open("side"),
     b: () => {
@@ -591,10 +638,12 @@ document.addEventListener("keydown", (event) => {
 
 function hiddenBy(section) {
   const [wide, high] = [element("work").clientWidth, element("work").clientHeight];
+  const top = element("toolbar").offsetHeight;
   if (section === "menu") return innerWidth <= 860 ? [0, 0, 0, innerHeight * 0.56] : [Math.min(570, innerWidth * 0.44), 0, 0, 0];
-  if (section === "sandbox") return [0, TOOLBAR, hiddenEdges.right, hiddenEdges.bottom];
+  if (section === "sandbox") return [0, top, hiddenEdges.right, hiddenEdges.bottom];
   const lesson = element("lesson");
-  return lesson.offsetWidth >= wide ? [0, TOOLBAR, 0, lesson.offsetHeight] : [0, TOOLBAR, lesson.offsetWidth, Math.min(high, element("progress").offsetHeight)];
+  const progress = Math.min(high, element("progress").offsetHeight);
+  return lesson.offsetWidth >= wide ? [0, top, 0, Math.min(high, lesson.offsetHeight + progress)] : [0, top, lesson.offsetWidth, progress];
 }
 
 function arrange({ right, bottom, glide }) {
@@ -612,15 +661,16 @@ async function open() {
   try {
     sandbox = await (await fetch("/sandbox")).json();
   } catch {
-    element("status").textContent = "The app isn't running. Start app.py, then reload this page.";
+    say("The app isn't running. Start app.py and this page will connect by itself.", "crashed");
+    setTimeout(open, 2000);
     return;
   }
   const wishes = recall(COMFORT);
   Object.keys(effects).forEach((name) => { effects[name] = wishes.effects?.[name] !== false; });
   setComfort(Object.fromEntries(Object.keys(comfort).map((name) => [name, wishes[name] === true])));
   const saved = recall(SAVED);
-  const kept = sandbox.settings.filter((item) => usable(item, saved.values?.[item.key])).map((item) => [item.key, saved.values[item.key]]);
-  app.values = { ...defaults(), ...(saved.values ? Object.fromEntries(kept) : sandbox.presets["Fly a route"]) };
+  const own = sandbox.settings.filter((item) => usable(item, saved.values?.[item.key])).map((item) => [item.key, kept(item, saved.values[item.key])]);
+  app.values = { ...defaults(), ...(saved.values ? Object.fromEntries(own) : sandbox.presets["Fly a route"]) };
   if (ACCENTS[saved.look?.accent]) app.look.accent = saved.look.accent;
   if (saved.look?.size >= 1 && saved.look.size <= 8) app.look.size = saved.look.size;
   if (METRICS[saved.metric]) metric = saved.metric;

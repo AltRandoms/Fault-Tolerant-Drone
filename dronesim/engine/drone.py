@@ -3,8 +3,9 @@ from dataclasses import dataclass
 
 import torch
 
-from dronesim.engine.checks import check_flight, delay_steps
+from dronesim.engine.checks import check_flight, clearances, delay_steps
 from dronesim.engine.sensors import Sensors, SensorField
+from dronesim.engine.terrain import FLAT, TerrainField
 from dronesim.engine.typical_drone import GRAVITY, HOVER_DRAFT
 from dronesim.engine.wear import REAL_TIME, Wear, remaining_lift, wear_per_hour
 from dronesim.engine.wind import Wind, WindField
@@ -225,13 +226,16 @@ def fly(
     winds=None,
     sensors=None,
     control_delay=0.0,
+    grounds=None,
 ):
     count = len(drones)
     failures = [Failure()] * count if failures is None else failures
     wears = [Wear()] * count if wears is None else wears
     winds = [Wind()] * count if winds is None else [wind or Wind() for wind in winds]
     sensors = [Sensors()] * count if sensors is None else [sensor or Sensors() for sensor in sensors]
-    check_flight(drones, [start.position[2] for start in starts], dt, failures, wears, winds, sensors)
+    grounds = [FLAT] * count if grounds is None else [ground or FLAT for ground in grounds]
+    check_flight(drones, clearances(starts, grounds), dt, failures, wears, winds, sensors, grounds)
+    land = TerrainField(grounds, device)
     field = WindField(winds, device)
     readings = SensorField(sensors, device)
     waiting = delay_steps(control_delay, dt)
@@ -255,7 +259,9 @@ def fly(
         return (~quit).to(torch.float64)
 
     def air_during_step(time, state):
-        return field.at(time + dt / 2, state[:, :3] + state[:, 3:6] * dt / 2)
+        middle = state[:, :3] + state[:, 3:6] * dt / 2
+        above = middle[:, 2] - land.height_at(middle)
+        return field.at(time + dt / 2, torch.cat([middle[:, :2], above[:, None]], dim=1))
 
     working = working_motors(0.0)
     queue = [control(0.0, readings.read(0, state)).clamp(0, 1)] * (waiting + 1)
@@ -275,14 +281,17 @@ def fly(
         moved = step(lambda current: physics.motion(current, command, working, wind), state, dt)
         moved = with_unit_attitude(moved)
 
-        touching = ~landed & (moved[:, 2] <= 0)
+        above = moved[:, 2] - land.height_at(moved)
+        touching = ~landed & (above <= 0)
         if touching.any():
-            fraction = state[:, 2] / (state[:, 2] - moved[:, 2])
+            before = state[:, 2] - land.height_at(state)
+            fraction = torch.where(touching, before / (before - above), 0)
             crossing = with_unit_attitude(state + fraction[:, None] * (moved - state))
             impact = torch.where(touching[:, None], crossing[:, :13], impact)
             impact_time = torch.where(touching, (index + fraction) * dt, impact_time)
             resting = torch.zeros_like(state)
             resting[:, :2] = crossing[:, :2]
+            resting[:, 2] = land.height_at(crossing)
             resting[:, 6:10] = crossing[:, 6:10]
             moved = torch.where(touching[:, None], resting, moved)
         moved = torch.where(landed[:, None], state, moved)

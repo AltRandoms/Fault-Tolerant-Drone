@@ -73,8 +73,9 @@ def pid_autopilot(drone, target, dt=0.005, land=False, face_travel=False):
         if not descending:
             descending = land and route.landing
             aim[2] = state[2] if descending else point[2]
-        sliding = aim[2] < WAIT_BELOW and math.hypot(state[3], state[4]) > WAIT_SPEED
-        climb = landing_speed(aim[2]) if descending and not sliding else 0.0
+        above = aim[2] - route.ground.height_at(*state[:2])
+        sliding = above < WAIT_BELOW and math.hypot(state[3], state[4]) > WAIT_SPEED
+        climb = landing_speed(above) if descending and not sliding else 0.0
         aim[2] += climb * dt
         position, velocity, turning = state[0:3], state[3:6], state[10:13]
         axes = axes_of(*state[6:10])

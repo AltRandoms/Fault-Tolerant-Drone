@@ -6,7 +6,7 @@ const GROUND_ROUGHNESS = 0.0457;
 const caches = new WeakMap();
 
 export const frameOf = (flight, time) => Math.min(flight.time.length - 1, Math.max(0, Math.floor(time / flight.time[1] + 1e-6)));
-export const spotAt = (flight, frame) => [flight.side[frame], flight.forward[frame], flight.height[frame]];
+export const spotAt = (flight, frame) => [flight.side[frame], flight.forward[frame], flight.altitude[frame]];
 
 function cached(flight, name, build) {
   if (!caches.has(flight)) caches.set(flight, {});
@@ -64,16 +64,19 @@ export function snappedAt(flight, frame) {
 export function settledAxes(flight, axes, time) {
   if (flight.impactTime === null || time <= flight.impactTime) return axes;
   const share = Math.min(1, (time - flight.impactTime) / SETTLE_TIME) ** 2;
-  const [x, y, z] = axes.map((row) => row[2]);
-  const flat = Math.hypot(x, y);
+  const up = axes.map((row) => row[2]);
+  const rest = flight.normal;
+  const over = [up[1] * rest[2] - up[2] * rest[1], up[2] * rest[0] - up[0] * rest[2], up[0] * rest[1] - up[1] * rest[0]];
+  const flat = Math.hypot(...over);
   if (flat < 1e-6) return axes;
-  const angle = share * (z >= 0 ? Math.atan2(flat, z) : -Math.atan2(flat, -z));
-  const [along, across] = [y / flat, -x / flat];
+  const upright = up.reduce((sum, value, index) => sum + value * rest[index], 0);
+  const angle = share * (upright >= 0 ? Math.atan2(flat, upright) : -Math.atan2(flat, -upright));
+  const [a, b, e] = over.map((value) => value / flat);
   const [c, s] = [Math.cos(angle), Math.sin(angle)];
   const turn = [
-    [c + along * along * (1 - c), along * across * (1 - c), across * s],
-    [along * across * (1 - c), c + across * across * (1 - c), -along * s],
-    [-across * s, along * s, c],
+    [c + a * a * (1 - c), a * b * (1 - c) - e * s, a * e * (1 - c) + b * s],
+    [a * b * (1 - c) + e * s, c + b * b * (1 - c), b * e * (1 - c) - a * s],
+    [a * e * (1 - c) - b * s, b * e * (1 - c) + a * s, c + e * e * (1 - c)],
   ];
   return turn.map((row) => [0, 1, 2].map((column) => row.reduce((sum, value, index) => sum + value * axes[index][column], 0)));
 }

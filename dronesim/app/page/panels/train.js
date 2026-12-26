@@ -5,9 +5,10 @@ import { faded, tone, type } from "/panels/theme.js";
 import { createReplay, idle } from "/scene/crowd.js";
 
 const SAVED = "drone-training";
+const SAVED_HARDWARE = "drone-hardware";
 const PAUSE_BETWEEN = 500;
 const AGAIN = 450;
-const PADDING = { left: 40, right: 16, top: 14, bottom: 22 };
+const PADDING = { left: 40, right: 16, top: 18, bottom: 22 };
 const BUSY = ["starting", "training", "pausing"];
 const PHASES = [
   { name: "Hover", text: "Every flight starts off its spot, tilted, turning and moving, on a calm day. The policy has to steady itself, go to its spot and stay there." },
@@ -31,13 +32,16 @@ const HELP = {
   "Held its spot": "Share of the latest test flights that stayed on their spot",
 };
 
+const spell = (seconds) => (seconds < 90 ? `${Math.max(5, Math.round(seconds / 5) * 5)} seconds` : `${Math.round(seconds / 60)} minutes`);
 const percent = (share) => `${Math.floor(share * 100 + 1e-6)}%`;
 
-export function createTrain({ page, primary, over, phases, about, fields, card, status, note, watching, newest, graph, lamp }, { viewport, accent, refreshSwitch }) {
+export function createTrain({ page, primary, over, phases, about, machine, fields, card, status, note, watching, newest, graph, lamp }, { viewport, accent, refreshSwitch }) {
   const pen = graph.getContext("2d");
   let facts = null;
   let run = { status: "none" };
   let plan = null;
+  let hardware = null;
+  let fitted = null;
   let phase = 0;
   let watched = null;
   let replay = null;
@@ -49,12 +53,15 @@ export function createTrain({ page, primary, over, phases, about, fields, card, 
   let problem = "";
   const outputs = {};
   const kit = createFields(() => keep());
+  const machineKit = createFields(() => keep());
 
   const busy = () => BUSY.includes(run.status);
+  const measuring = () => run.fit?.status === "measuring";
+  const deviceOf = (name) => facts.hardware.devices.find((item) => item.device === name);
   const tests = () => run.tests || [];
   const passed = () => Boolean(tests().at(-1)?.passed);
   const watchedTest = () => tests().find((test) => test.round === watched) || tests().at(-1);
-  const keep = () => remember(SAVED, plan);
+  const keep = () => { remember(SAVED, plan); remember(SAVED_HARDWARE, hardware); };
 
   card.append(...Object.keys(HELP).flatMap((name) => {
     outputs[name] = make("dd", {});
@@ -63,7 +70,48 @@ export function createTrain({ page, primary, over, phases, about, fields, card, 
     return [label, outputs[name]];
   }));
 
+  function changeHardware(changes) {
+    hardware = { ...hardware, ...changes };
+    if (changes.device) hardware.memory = changes.device === facts.hardware.usual.device ? facts.hardware.usual.memory : Math.floor(deviceOf(changes.device).memory) / 2;
+    fitted = null;
+    keep();
+    buildHardware();
+    machineKit.refresh();
+    words();
+  }
+
+  function buildHardware() {
+    machineKit.clear();
+    const { devices, cores, least, usual } = facts.hardware;
+    const picker = make("select", { id: "device" }, ...devices.map(({ device, name }) => make("option", { value: device, textContent: name })));
+    picker.value = hardware.device;
+    picker.onchange = () => changeHardware({ device: picker.value });
+    const field = (label, key, limits, back, help) => {
+      const { box, input } = machineKit.number({ ...limits, get: () => hardware[key], set: (value) => { hardware = { ...hardware, [key]: value }; fitted = null; keep(); machineKit.refresh(); words(); } });
+      return machineKit.row(label, box, { target: input, help, back: { text: String(back), needed: () => hardware[key] !== back, run: () => changeHardware({ [key]: back }) } });
+    };
+    const most = deviceOf(hardware.device).memory;
+    const fallback = hardware.device === usual.device ? usual.memory : Math.floor(most) / 2;
+    const auto = make("button", { type: "button", id: "auto", onclick: () => ask(measuring() ? { do: "stop_fit" } : { do: "fit", hardware }) });
+    machine.replaceChildren(
+      machineKit.row("Runs on", picker, { target: picker, help: "A graphics card is faster with many drones" }),
+      field("Memory limit", "memory", { low: least, high: most, step: 0.5, unit: "GB" }, fallback, hardware.device === "processor" ? "Auto set stays under this" : "Training can't use more than this"),
+      field("CPU threads", "cores", { low: 1, high: cores, step: 1 }, usual.cores, "Matters most when training on the processor. All of them is often slower than half"),
+      make("div", { className: "actions" }, auto),
+      make("p", { className: "message", id: "fit-note", role: "status" }),
+    );
+  }
+
+  function fitWords() {
+    const answer = run.fit;
+    if (measuring()) return answer.done ? `Testing the speed, ${answer.done} of ${answer.of} done.` : "Getting ready to test the speed.";
+    if (answer?.status === "failed") return answer.problem;
+    if (fitted) return `Set for the ${deviceOf(fitted.device).name}. A full run takes about ${spell(fitted.seconds)} and ${fitted.memory.toFixed(1)} GB.`;
+    return "Tests this hardware, then sets the drones, rounds and tests that should finish soonest.";
+  }
+
   function change(changes) {
+    fitted = null;
     plan = { ...plan, ...changes };
     keep();
     kit.refresh();
@@ -72,11 +120,10 @@ export function createTrain({ page, primary, over, phases, about, fields, card, 
 
   function buildFields() {
     const back = (key) => ({ text: String(facts.usual[key].toLocaleString("en")), needed: () => plan[key] !== facts.usual[key], run: () => change({ [key]: facts.usual[key] }) });
-    const buttons = facts.drones.map((count) => make("button", { type: "button", textContent: count.toLocaleString("en"), onclick: () => change({ drones: count }) }));
-    kit.watch(() => buttons.forEach((button, index) => button.setAttribute("aria-pressed", facts.drones[index] === plan.drones)));
-    const group = make("div", { className: "switch", role: "group", ariaLabel: "Drones at once" }, ...buttons);
+    const picker = make("select", { id: "drones", onchange: () => change({ drones: Number(picker.value) }) }, ...facts.drones.map((count) => make("option", { value: count, textContent: count.toLocaleString("en") })));
+    kit.watch(() => { picker.value = plan.drones; });
     fields.replaceChildren(
-      kit.row("Drones at once", group, { back: back("drones"), help: "More drones try more things in each round" }),
+      kit.row("Drones at once", picker, { target: picker, back: back("drones"), help: "More drones try more things in each round" }),
       ...facts.limits.map((limit) => {
         const { box, input } = kit.number({ ...limit, get: () => plan[limit.key], set: (value) => change({ [limit.key]: value }) });
         const help = { rounds: "How long the run lasts", every: "Saves the policy and gives it a test", seed: "The same seed gives the same starting policy and practice worlds" }[limit.key];
@@ -105,12 +152,12 @@ export function createTrain({ page, primary, over, phases, about, fields, card, 
     const test = tests().at(-1);
     primary.querySelector("span").textContent = action;
     primary.querySelector("svg").outerHTML = ICONS[busy() ? "pause" : "play"];
-    primary.disabled = run.status === "pausing" || run.status === "starting" || asking;
-    over.disabled = busy() || run.status === "none" || asking;
+    primary.disabled = measuring() || run.status === "pausing" || run.status === "starting" || asking;
+    over.disabled = measuring() || busy() || run.status === "none" || asking;
     status.textContent = problem || now;
     lamp.className = `lamp ${problem || run.status === "stopped" ? "crashed" : run.status === "training" ? "flying" : run.status === "finished" && passed() ? "landed" : ""}`;
     note.textContent = problem ? "" : run.status === "stopped" ? run.problem
-      : replay ? `${facts.replay.drones} test flights shown` : run.status === "none" ? `The drones wait on the ground${facts.graphics_card ? "" : ". Without an NVIDIA graphics card this is slow"}` : "";
+      : replay ? `${facts.replay.drones} test flights shown` : run.status === "none" ? `The drones wait on the ground${facts.hardware.devices.length > 1 ? "" : ". Without an NVIDIA graphics card this is slower"}` : "";
     const chosen = watchedTest();
     watching.textContent = !chosen ? "" : chosen.round ? `Flown by round ${chosen.round}` : "Flown by the untrained policy";
     newest.hidden = watched === null;
@@ -120,7 +167,11 @@ export function createTrain({ page, primary, over, phases, about, fields, card, 
     outputs.Crashed.textContent = crash === undefined ? "–" : percent(crash);
     outputs.Practiced.textContent = rounds ? `${(rounds * run.plan.drones * facts.practice).toFixed(1)} h` : "–";
     outputs["Held its spot"].textContent = test ? percent(test.held) : "–";
-    fields.querySelectorAll(".row").forEach((row) => { row.inert = busy(); });
+    [...fields.querySelectorAll(".row"), ...machine.querySelectorAll(".row")].forEach((row) => { row.inert = busy() || measuring(); });
+    const auto = machine.querySelector("#auto");
+    auto.textContent = measuring() ? "Cancel" : "Auto set";
+    auto.disabled = busy() || asking;
+    machine.querySelector("#fit-note").textContent = fitWords();
     const waiting = run.plan && Object.keys(plan).some((key) => plan[key] !== run.plan[key]);
     fields.querySelector("#plan-note").textContent = busy() ? "Pause to change these." : waiting && run.status !== "finished" ? "Changes count when you start over. Continue keeps this run's settings." : "";
     graph.setAttribute("aria-valuemax", tests().length ? tests().length - 1 : 0);
@@ -130,6 +181,10 @@ export function createTrain({ page, primary, over, phases, about, fields, card, 
   }
 
   function accept(answer) {
+    if (measuring() && answer.fit?.status === "done") {
+      change(answer.fit.plan);
+      fitted = answer.fit;
+    }
     const before = JSON.stringify([run.status, tests().length, run.run]);
     if (answer.run !== run.run) watched = null;
     if (busy() || !answer.plan || BUSY.includes(answer.status)) plan = { ...plan, ...(BUSY.includes(answer.status) ? answer.plan : {}) };
@@ -180,7 +235,7 @@ export function createTrain({ page, primary, over, phases, about, fields, card, 
       problem = response.ok ? "" : answer.error;
       if (response.ok) accept(answer);
       else words();
-      if (busy() || !response.ok) timer = setTimeout(ask, page.classList.contains("on") ? 1000 : 3000);
+      if (busy() || measuring() || !response.ok) timer = setTimeout(ask, page.classList.contains("on") ? 1000 : 3000);
     } catch {
       asking = false;
       problem = "The app has stopped. Start app.py again and this page will reconnect by itself.";
@@ -192,8 +247,8 @@ export function createTrain({ page, primary, over, phases, about, fields, card, 
   function press() {
     if (primary.disabled) return;
     if (busy()) ask({ do: "pause" });
-    else if (["paused", "stopped"].includes(run.status)) ask({ do: "resume" });
-    else ask({ do: "start", plan });
+    else if (["paused", "stopped"].includes(run.status)) ask({ do: "resume", hardware });
+    else ask({ do: "start", plan, hardware });
   }
 
   function look(round) {
@@ -226,9 +281,19 @@ export function createTrain({ page, primary, over, phases, about, fields, card, 
       pen.textAlign = "right";
       pen.fillText(score, box.left - 8, y(score));
     });
+    pen.font = type(400);
+    pen.textAlign = "left";
+    pen.fillText("Score", 4, 7);
+    pen.textAlign = "right";
+    pen.fillText("Round", box.left + box.wide + 12, height - PADDING.bottom / 2);
+    if (!run.score?.length && !tests().length) {
+      pen.textAlign = "center";
+      pen.fillText(busy() ? "The first round is on its way." : "No rounds yet. Press Train to start.", box.left + box.wide / 2, box.top + box.tall / 2);
+    }
+    pen.font = type(400, "data");
     const step = [5, 10, 20, 50, 100, 200, 500].find((size) => (rounds / size) * 44 <= box.wide) || rounds;
     pen.textAlign = "center";
-    for (let round = 0; round <= rounds; round += step) pen.fillText(round, x(round), height - PADDING.bottom / 2);
+    for (let round = 0; round <= rounds; round += step) if (x(round) < box.left + box.wide - 44) pen.fillText(round, x(round), height - PADDING.bottom / 2);
     const line = run.score || [];
     pen.strokeStyle = tone("blue");
     pen.lineWidth = 1.75;
@@ -284,7 +349,7 @@ export function createTrain({ page, primary, over, phases, about, fields, card, 
   };
   new ResizeObserver(draw).observe(graph);
   primary.onclick = press;
-  over.onclick = () => ask({ do: "start", plan });
+  over.onclick = () => ask({ do: "start", plan, hardware });
   newest.onclick = () => look(tests().at(-1).round);
 
   return {
@@ -293,9 +358,15 @@ export function createTrain({ page, primary, over, phases, about, fields, card, 
       const saved = recall(SAVED);
       const fits = (key, value) => (key === "drones" ? facts.drones.includes(value) : facts.limits.some((limit) => limit.key === key && value >= limit.low && value <= limit.high));
       plan = Object.fromEntries(Object.entries(facts.usual).map(([key, usual]) => [key, fits(key, saved[key]) ? saved[key] : usual]));
+      const { usual, devices, cores, least } = facts.hardware;
+      const before = recall(SAVED_HARDWARE);
+      const known = devices.find((item) => item.device === before.device);
+      hardware = known && before.memory >= least && before.memory <= known.memory && Number.isInteger(before.cores) && before.cores >= 1 && before.cores <= cores ? before : { ...usual };
       buildFields();
+      buildHardware();
       drawPhases();
       kit.refresh();
+      machineKit.refresh();
       words();
       await ask();
     },

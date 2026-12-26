@@ -2,11 +2,14 @@ import json
 import threading
 import urllib.error
 import urllib.request
+from dataclasses import asdict
 
 import pytest
 
 from dronesim.app.server import make_server
 from dronesim.app.trainer import Trainer, planned
+from dronesim.training import hardware
+from dronesim.training.fit import ROUNDS_NEEDED, best_plan
 from dronesim.training.run import Plan
 
 
@@ -28,6 +31,7 @@ class Asleep:
 
 @pytest.fixture
 def trainer(tmp_path, monkeypatch):
+    hardware.found()
     monkeypatch.setattr("dronesim.app.trainer.subprocess.Popen", lambda *_, **__: Asleep())
     return Trainer(tmp_path)
 
@@ -125,3 +129,61 @@ def test_impossible_wishes_are_refused(address, wish):
     with pytest.raises(urllib.error.HTTPError) as problem:
         urllib.request.urlopen(request)
     assert problem.value.code == 400
+
+
+ROUND_TIMES = {256: 0.38, 1024: 0.43, 4096: 0.37, 16384: 0.39}
+
+
+def speeds(**changes):
+    return [{"drones": drones, "round": ROUND_TIMES[drones], "memory": drones / 8192, **changes} for drones in ROUNDS_NEEDED]
+
+
+def test_auto_set_picks_the_soonest_plan_that_fits_in_memory():
+    assert best_plan(speeds(), 3, 16)["plan"]["drones"] == 4096
+    assert best_plan(speeds(), 3, 0.2)["plan"]["drones"] == 1024
+    assert best_plan(speeds(memory=9), 3, 1) is None
+    slow = [{**speed, "round": speed["drones"] / 1000} for speed in speeds()]
+    assert best_plan(slow, 3, 16)["plan"]["drones"] == 256
+
+
+@pytest.mark.parametrize("test_time", [0.01, 3, 500])
+def test_auto_set_always_gives_a_plan_the_app_accepts(test_time):
+    for memory in (0.1, 1, 16):
+        plan = best_plan(speeds(), test_time, memory)["plan"]
+        assert {**asdict(planned(plan)), "seed": 0} == {**plan, "seed": 0}
+        assert plan["rounds"] / plan["every"] >= 4
+
+
+def test_the_speed_test_reports_and_can_be_cancelled(trainer):
+    assert trainer.ask({"do": "fit"})["fit"] == {"status": "measuring", "done": 0, "of": len(ROUNDS_NEEDED) + 1}
+    with pytest.raises(ValueError):
+        trainer.start({})
+    lines = [{"test": 3}, *speeds(), {"done": True}]
+    (trainer.gauge_folder / "speed.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
+    assert trainer.now()["fit"]["status"] == "done"
+    assert "fit" not in trainer.ask({"do": "stop_fit"})
+    trainer.start({})
+
+
+def test_a_speed_test_that_breaks_says_why(trainer):
+    trainer.fit({})
+    (trainer.gauge_folder / "problems.txt").write_text("Traceback\ntorch.OutOfMemoryError: CUDA out of memory\n")
+    trainer.gauge.returncode = 1
+    assert "memory" in trainer.now()["fit"]["problem"]
+
+
+def test_hardware_choices_stay_inside_this_computer():
+    first = hardware.found()["devices"][0]
+    assert hardware.chosen({}) == hardware.usual()
+    assert hardware.chosen({"memory": 10**6, "cores": 10**6}) == hardware.Hardware(first["device"], first["memory"], hardware.found()["cores"])
+    assert hardware.chosen({"memory": -1, "cores": 0}).cores == 1
+    for wrong in ({"device": "toaster"}, {"memory": float("nan")}, {"cores": "all"}):
+        with pytest.raises(ValueError):
+            hardware.chosen(wrong)
+
+
+def test_the_hardware_is_saved_with_the_run(trainer):
+    trainer.start({}, {"device": "processor", "memory": 4, "cores": 2})
+    saved = hardware.load(trainer.folder / "hardware.json")
+    assert saved == hardware.Hardware("processor", 4, 2)
+    assert saved.surroundings["CUDA_VISIBLE_DEVICES"] == ""

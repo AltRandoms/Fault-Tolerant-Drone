@@ -1,12 +1,15 @@
 import math
 
+from dronesim.engine.terrain import FLAT
+
 DEFAULT_RADIUS = 1.0
 HEIGHT_REACH = 1.0
 LANDING_REACH = 1.0
 
 
 class Route:
-    def __init__(self, points, land=False):
+    def __init__(self, points, land=False, ground=FLAT):
+        self.ground = ground
         self.points = [(*point, DEFAULT_RADIUS)[:4] for point in points]
         self.land = land
         self.restart()

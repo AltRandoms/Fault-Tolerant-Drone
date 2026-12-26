@@ -7,9 +7,13 @@ from pathlib import Path
 
 import torch
 
+from dronesim.training.hardware import load
 from dronesim.training.hover import Hover
 from dronesim.training.hover_exam import HoverExam
 from dronesim.training.ppo import PPO, Settings
+
+
+SETTINGS = {"patience": 0.995, "width": 128}
 
 
 @dataclass(frozen=True)
@@ -43,7 +47,7 @@ class Run:
         self.folder = folder
         self.plan = read_plan(folder)
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-        settings = Settings(drones=self.plan.drones, rounds=self.plan.rounds, patience=0.995, width=128)
+        settings = Settings(drones=self.plan.drones, rounds=self.plan.rounds, **SETTINGS)
         self.done, saved = 0, None
         if (folder / "latest.pt").exists():
             saved = torch.load(folder / "latest.pt", map_location=self.device, weights_only=True)
@@ -106,8 +110,7 @@ def main():
         stop.set()
 
     threading.Thread(target=listen, daemon=True).start()
-    torch.set_num_threads(4)
-    Run(folder).train(stop)
+    Run(folder, load(folder / "hardware.json").use()).train(stop)
 
 
 if __name__ == "__main__":

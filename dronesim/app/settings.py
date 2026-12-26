@@ -1,6 +1,7 @@
 import math
 from dataclasses import dataclass
 
+from dronesim.engine.terrain import KINDS
 from dronesim.engine.typical_drone import FRONT_SHARE, MASS, MOTOR_DELAY, MOTOR_LIFT, SIZE
 
 
@@ -16,6 +17,7 @@ class Slider:
     group: str = "Drone"
     only_when: tuple = ()
     only_above_zero: tuple = ()
+    not_when: tuple = ()
     wraps: bool = False
 
     def clean(self, value):
@@ -37,6 +39,7 @@ class Choice:
     group: str = "Drone"
     only_when: tuple = ()
     only_above_zero: tuple = ()
+    not_when: tuple = ()
 
     def clean(self, value):
         if value not in self.options:
@@ -57,6 +60,7 @@ class Areas:
     group: str = "Route"
     only_when: tuple = ()
     only_above_zero: tuple = ()
+    not_when: tuple = ()
 
     def clean(self, value):
         if not isinstance(value, (list, tuple)) or len(value) > self.most:
@@ -82,6 +86,7 @@ PILOT = ("mode", "Autopilot")
 HANDS = ("mode", "Fixed power")
 TOLD = ("told", "Told which motor")
 QUITS = ("quits", "On")
+FLAT = ("ground", "Flat")
 
 SETTINGS = (
     Slider("mass", "Mass", 0.2, 3, 0.01, MASS, "kg"),
@@ -130,6 +135,10 @@ SETTINGS = (
     ),
     Slider("gustiness", "Strength of natural gusts", 0, 3, 0.5, 1, "× typical", "Wind", only_above_zero=("wind",)),
     Slider("wind_seed", "Gust pattern number", 1, 100, 1, 1, "", "Wind", only_above_zero=("gustiness",)),
+    Choice("ground", "Terrain shape", KINDS, "Flat", "Terrain"),
+    Slider("ground_height", "Height range", 0.5, 8, 0.5, 4, "m", "Terrain", not_when=FLAT),
+    Slider("ground_size", "Hill spacing", 6, 30, 1, 16, "m", "Terrain", not_when=FLAT),
+    Slider("ground_seed", "Terrain seed", 0, 9999, 1, 1, "", "Terrain", not_when=FLAT),
     Slider("wear_speed", "Wear speed, until a motor fails", 0, 50, 1, 0, "hours per second", "Wear"),
     *(
         Slider(f"{motor}_wear", f"{name} wear at the start", 0, 95, 1, 0, "%", "Wear")
@@ -167,6 +176,7 @@ PRESETS = {
         "duration": 40,
     },
     "Land on two motors": {**OPPOSITE, **TOLD_PILOT, "goal": "Land", "route": [[10, 8, 14, 2]]},
+    "Land on hills": {"goal": "Land", "ground": "Hills", "ground_seed": 4, "route": [[8, 8, 8, 2]]},
     "Calm day": {"wind": 1.5},
     "Windy day": {"wind": 8},
     "Sudden gust": {"wind": 3, "sudden": 12},

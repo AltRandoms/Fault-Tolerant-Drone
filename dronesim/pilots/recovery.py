@@ -254,7 +254,7 @@ def recovery_autopilot(drone, target, failure, notice_delay=0.0, dt=0.005, land=
             aim = z if land else point[2]
         if land and not caught and state[12] * way > CAUGHT_SPIN * spins[-1] and vz > -CAUGHT_SPEED:
             aim, caught = z, True
-        sinking = landing_speed(aim) if caught else 0.0
+        sinking = landing_speed(aim - route.ground.height_at(x, y)) if caught else 0.0
         aim += sinking * dt
         error = aim - z
         if abs(error) < 1:

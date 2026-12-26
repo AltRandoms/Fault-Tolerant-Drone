@@ -30,13 +30,13 @@ export function createFields(settle) {
     input.onpointerdown = (event) => {
       if (event.button !== 0 || document.activeElement === input) return;
       event.preventDefault();
-      grab = { x: event.clientX, from: get(), moved: false };
+      grab = { x: event.clientX, y: event.clientY, from: get(), moved: false, touch: event.pointerType === "touch" };
       input.setPointerCapture(event.pointerId);
     };
     input.onpointermove = (event) => {
       if (!grab) return;
       const across = event.clientX - grab.x;
-      if (!grab.moved && Math.abs(across) < 3) return;
+      if (!grab.moved && (Math.abs(across) < (grab.touch ? 8 : 3) || (grab.touch && Math.abs(event.clientY - grab.y) > Math.abs(across)))) return;
       grab.moved = true;
       set(keep(grab.from + (across / Math.max(120, box.clientWidth)) * (high - low) * (axis ? 0.35 : 1)), true);
     };
@@ -47,7 +47,7 @@ export function createFields(settle) {
       if (done.moved) settle();
       else { input.focus(); input.select(); }
     };
-    input.onpointercancel = () => { if (grab?.moved) settle(); grab = null; };
+    input.onpointercancel = () => { if (grab?.moved) { set(grab.from, true); settle(); } grab = null; };
     input.onchange = () => {
       if (input.value === "") refresh();
       else { set(keep(Number(input.value)), false); input.value = get(); }

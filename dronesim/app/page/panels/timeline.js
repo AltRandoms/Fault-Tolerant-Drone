@@ -97,7 +97,9 @@ export function createTimeline(canvas, seek) {
       pen.fillStyle = tone("quiet");
       pen.fillText(Number(mark.toFixed(2)), left - 7, line);
     }
-    if (METRICS[metric].unit !== "°") { pen.font = type(400); pen.fillText(METRICS[metric].unit, left - 7, 9); pen.font = type(400, "data"); }
+    pen.font = type(400);
+    pen.fillText(metric === "Tilt" ? "deg" : METRICS[metric].unit, left - 7, 7);
+    pen.font = type(400, "data");
     pen.textAlign = "center";
     const gap = niceStep(end, Math.max(2, wide / 90));
     for (let mark = 0; mark <= end + 1e-6; mark += gap) pen.fillText(`${Number(mark.toFixed(1))} s`, Math.max(left + 8, Math.min(x(mark), left + wide - 6)), top + tall + 11);

@@ -34,18 +34,13 @@ void main() {
   shown = vec4(color + grain / 255.0, 1.0);
 }`];
 
-const GROUND = [`${HEAD}
-layout(location=0) in vec3 place; uniform mat4 camera; uniform vec3 middle; out vec2 spot;
-void main() { vec3 world = vec3(place.xy * 400.0 + middle.xy, 0.0); spot = world.xy; gl_Position = camera * vec4(world, 1.0); }`, `${HEAD}
-in vec2 spot; uniform vec3 eye; out vec4 shown;
-float lines(vec2 at, float gap, float wide) {
+const PAINT = `float lines(vec2 at, float gap, float wide) {
   vec2 cell = at / gap, soft = max(fwidth(cell), 1e-5);
   vec2 off = abs(fract(cell - 0.5) - 0.5) / soft;
   float seen = clamp(1.0 - 2.5 * max(soft.x, soft.y), 0.0, 1.0);
   return (1.0 - min(min(off.x, off.y) / wide, 1.0)) * seen;
 }
-void main() {
-  float far = length(spot - eye.xy);
+vec3 painted(vec2 spot) {
   float inside = step(max(abs(spot.x), abs(spot.y)), 20.0);
   vec3 color = mix(vec3(0.074, 0.085, 0.098), vec3(0.094, 0.109, 0.126), inside);
   float strength = mix(0.35, 1.0, inside);
@@ -56,7 +51,34 @@ void main() {
   vec2 edge = abs(abs(spot) - 20.0) / fwidth(spot);
   float border = max(edge.x < 1.5 && abs(spot.y) < 20.0 ? 1.0 : 0.0, edge.y < 1.5 && abs(spot.x) < 20.0 ? 1.0 : 0.0);
   color = mix(color, vec3(0.38, 0.55, 0.71), border * 0.6);
-  shown = vec4(mix(color, vec3(0.155, 0.180, 0.208), smoothstep(30.0, 190.0, far)), 1.0);
+  return color;
+}
+vec3 hazy(vec3 color, float far) { return mix(color, vec3(0.155, 0.180, 0.208), smoothstep(30.0, 190.0, far)); }`;
+
+const GROUND = [`${HEAD}
+layout(location=0) in vec3 place; uniform mat4 camera; uniform vec3 middle; out vec2 spot;
+void main() { vec3 world = vec3(place.xy * 400.0 + middle.xy, 0.0); spot = world.xy; gl_Position = camera * vec4(world, 1.0); }`, `${HEAD}
+in vec2 spot; uniform vec3 eye; out vec4 shown;
+${PAINT}
+void main() { shown = vec4(hazy(painted(spot), length(spot - eye.xy)), 1.0); }`];
+
+const TERRAIN = [`${HEAD}
+layout(location=0) in vec3 place; layout(location=1) in vec3 slope; uniform mat4 camera; uniform float tall; out vec3 spot; out vec2 rise;
+void main() { spot = vec3(place.xy, place.z * tall); rise = slope.xy * tall; gl_Position = camera * vec4(spot, 1.0); }`, `${HEAD}
+in vec3 spot; in vec2 rise; uniform vec3 eye; uniform float steepest; out vec4 shown;
+${PAINT}
+void main() {
+  vec3 sun = normalize(vec3(0.75, -0.55, 0.8));
+  float light = dot(normalize(vec3(-rise, 1.0)), sun) / sun.z;
+  vec3 color = painted(spot.xy) + vec3(0.013, 0.015, 0.017) * spot.z;
+  color *= clamp(1.0 + 1.3 * (light - 1.0), 0.42, 2.4);
+  float slope = length(rise), soft = max(fwidth(slope), 1e-4), apart = (spot.x + spot.y) / 0.8, blur = max(fwidth(apart), 1e-4);
+  float steep = smoothstep(steepest - soft, steepest + soft, slope);
+  float stripe = (1.0 - smoothstep(1.0, 2.0, abs(fract(apart) - 0.5) / blur)) * clamp(1.4 - 3.0 * blur, 0.0, 1.0);
+  float rim = 1.0 - smoothstep(0.2, 1.2, abs(slope - steepest) / soft);
+  color = mix(color, vec3(0.27, 0.13, 0.12), 0.4 * steep);
+  color = mix(color, vec3(0.72, 0.36, 0.31), max(stripe * steep * 0.32, rim * 0.6));
+  shown = vec4(hazy(color, length(spot.xy - eye.xy)), 1.0);
 }`];
 
 const LINES = [`${HEAD}
@@ -169,6 +191,7 @@ export const place = (axes, spot, scale = 1) => new Float32Array([
 ]);
 
 export const stretch = (x, y, z, spot = [0, 0, 0]) => new Float32Array([x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0, ...spot, 1]);
+export const dropped = ([side, ahead], [x, y, level]) => new Float32Array([1, 0, side, 0, 0, 1, ahead, 0, 0, 0, 0, 0, 0, 0, level - side * x - ahead * y, 1]);
 export const flatten = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
 
 export function hexColor(hex) {
@@ -200,6 +223,7 @@ export function createRenderer(canvas) {
   const lit = program(LIT);
   const sky = program(SKY);
   const ground = program(GROUND);
+  const terrain = program(TERRAIN);
   const lines = program(LINES);
   const wind = program(WIND);
   const nothing = gl.createVertexArray();
@@ -232,6 +256,7 @@ export function createRenderer(canvas) {
   return {
     gl,
     mesh,
+    drop(item) { gl.deleteBuffer(item.buffer); gl.deleteVertexArray(item.layout); },
     begin(camera, eye, { middle, lens, plain } = {}) {
       const ratio = window.devicePixelRatio || 1;
       const [width, height] = [Math.round(canvas.clientWidth * ratio), Math.round(canvas.clientHeight * ratio)];
@@ -287,6 +312,17 @@ export function createRenderer(canvas) {
       gl.uniform4fv(lit.at.flatColor, color);
       gl.uniform1f(lit.at.burnt, burnt);
       gl.uniform1f(lit.at.push, push);
+      gl.bindVertexArray(item.layout);
+      gl.drawArrays(gl.TRIANGLES, 0, item.count);
+    },
+    terrain(item, { tall, steepest }) {
+      gl.useProgram(terrain.made);
+      gl.disable(gl.BLEND);
+      gl.disable(gl.CULL_FACE);
+      gl.uniformMatrix4fv(terrain.at.camera, false, view.camera);
+      gl.uniform3fv(terrain.at.eye, view.eye);
+      gl.uniform1f(terrain.at.tall, tall);
+      gl.uniform1f(terrain.at.steepest, Math.tan((steepest * Math.PI) / 180));
       gl.bindVertexArray(item.layout);
       gl.drawArrays(gl.TRIANGLES, 0, item.count);
     },

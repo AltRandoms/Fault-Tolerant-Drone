@@ -3,9 +3,10 @@ from dataclasses import dataclass
 
 import torch
 
-from dronesim.engine.checks import check_flight, delay_steps
+from dronesim.engine.checks import check_flight, clearances, delay_steps
 from dronesim.engine.drone import AIR_DENSITY, GRAVITY, STEADY_DESCENT, Failure, sideways_lift
 from dronesim.engine.sensors import Sensors, sense
+from dronesim.engine.terrain import FLAT
 from dronesim.engine.wear import REAL_TIME, Wear, remaining_lift, wear_per_hour
 from dronesim.engine.wind import Wind, wind_at
 
@@ -154,11 +155,12 @@ def fly_quick(
     wind=Wind(),
     sensors=Sensors(),
     control_delay=0.0,
+    ground=FLAT,
 ):
-    wear, wind, sensors = wear or Wear(), wind or Wind(), sensors or Sensors()
+    wear, wind, sensors, ground = wear or Wear(), wind or Wind(), sensors or Sensors(), ground or FLAT
     waiting = delay_steps(control_delay, dt)
     queue = []
-    check_flight([drone], [start.position[2]], dt)
+    check_flight([drone], clearances([start], [ground]), dt)
     motion = make_motion(drone)
     instant = drone.motor_delay == 0
     failed_from = [moment - 1e-9 for moment in failure.times]
@@ -179,6 +181,7 @@ def fly_quick(
 
     def air_during_step(time, state):
         middle = [place + speed * dt / 2 for place, speed in zip(state[:3], state[3:6])]
+        middle[2] -= ground.height_at(*middle[:2])
         return wind_at(wind, time + dt / 2, middle)
 
     working = working_motors(0.0)
@@ -195,11 +198,13 @@ def fly_quick(
 
     for index in range(count):
         moved = with_unit_attitude(step(lambda current: motion(current, target, working, air), state, dt))
-        if moved[2] <= 0:
-            fraction = state[2] / (state[2] - moved[2])
+        above = moved[2] - ground.height_at(*moved[:2])
+        if above <= 0:
+            before = state[2] - ground.height_at(*state[:2])
+            fraction = before / (before - above)
             crossing = with_unit_attitude([a + fraction * (b - a) for a, b in zip(state, moved)])
             impact, impact_time = crossing[:13], (index + fraction) * dt
-            resting = [*crossing[:2], 0.0, 0.0, 0.0, 0.0, *crossing[6:10], *[0.0] * 7]
+            resting = [*crossing[:2], ground.height_at(*crossing[:2]), 0.0, 0.0, 0.0, *crossing[6:10], *[0.0] * 7]
             states.extend([resting] * (count - index))
             powers.extend([[0.0] * 4] * (count - index))
             wear_history.extend([worn] * (count - index))

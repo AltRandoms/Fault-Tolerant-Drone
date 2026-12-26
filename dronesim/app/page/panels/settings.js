@@ -14,6 +14,7 @@ export const GROUPS = {
   motors: { name: "Motors", icon: "motors", tone: "var(--tone-motors)" },
   pilot: { name: "Pilot", icon: "pilot", tone: "var(--tone-pilot)" },
   route: { name: "Route", icon: "route", tone: "var(--tone-route)" },
+  ground: { name: "Terrain", icon: "ground", tone: "var(--tone-ground)" },
   wind: { name: "Wind", icon: "wind", tone: "var(--tone-wind)" },
   wear: { name: "Wear", icon: "wear", tone: "var(--tone-wear)" },
   look: { name: "Look", icon: "look", tone: "var(--tone-look)" },
@@ -27,6 +28,7 @@ const SHEETS = {
     ["Flying", ["tiles", ...ON_SCREEN.map((motor) => MOTOR_KEYS[motor]), "notice", "duration"]],
     ["Sensors and delay", ["control_delay", "sensor_error"]],
   ],
+  ground: [["Terrain", ["ground_tiles", "ground_height", "ground_size", "ground_seed", "ground_note"]]],
   wind: [["Wind", ["wind", "wind_way", "gustiness", "wind_seed"]], ["Sudden gust", ["sudden", "sudden_time"]]],
   wear: [["Wear", ["wear_speed", "quits", "luck"]], ["Wear at the start", WEARS]],
   route: [["Route", ["areas"]]],
@@ -37,6 +39,7 @@ const SHORT = {
   facing: "Faces", lean_side: "Lean sideways", lean_forward: "Lean forward", spin: "Spin", size: "Size", front: "Front weight",
   wind: "Speed, 10 m up", wind_way: "Blows toward", sudden: "Extra speed", sudden_time: "Starts at", gustiness: "Natural gusts",
   wind_seed: "Gust pattern", air: "Air resistance", airflow: "Airflow effects", wear_speed: "Wear speed", lift: "Strength, each", told: "If a motor breaks", notice: "Time to notice", goal: "Goal",
+  ground: "Shape", ground_height: "Height range", ground_size: "Hill spacing", ground_seed: "Seed",
   duration: "Flight length", mode: "Control",
   ...Object.fromEntries(MOTOR_KEYS.flatMap((key, motor) => [[`${key}_wear`, MOTOR_NAMES[motor]], [`${key}_time`, MOTOR_NAMES[motor]], [key, `${MOTOR_NAMES[motor]} power`]])),
 };
@@ -44,9 +47,11 @@ const TILES = {
   mode: { Autopilot: ["Autopilot", "Flies itself"], "Fixed power": ["Manual", "You set each motor's power, and nothing corrects it"] },
   goal: { "Stay in the air": ["Stay up", "Fly the route, then hold the last place"], Land: ["Land", "Fly the route, then land"] },
   facing: { "Where it flies": ["Route", "The front turns toward the next area"], "Straight ahead": ["Forward", "The front always points forward"] },
+  ground: { Flat: ["Flat", "Level ground everywhere"], Hills: ["Hills", "Wide, round hills"], Ridges: ["Ridges", "Long crests with valleys between them"], Rough: ["Rough", "Hills covered in smaller bumps"] },
   told: { "Not told": ["Unaware", "The autopilot doesn't know a motor broke"], "Told which motor": ["Told", "The recovery autopilot takes over"] },
 };
 const HELP = {
+  ground_height: "From the lowest to the highest point of the arena", ground_size: "About how far apart the hills are", ground_seed: "The same number always gives the same terrain",
   size: "Motor to opposite motor", facing: "Which way the front points", lean_side: "Right is positive", lean_forward: "Forward is positive", spin: "Counterclockwise is positive", wind_way: "0° is forward, 90° is right",
   wear_speed: "Counts until a motor fails", front: "50% is balanced", told: "Told: the recovery autopilot takes over",
 };
@@ -69,7 +74,8 @@ export function createPanels({ items, title, search, fields, groups, details }, 
   function inUse(setting) {
     const [key, needed] = setting.only_when;
     const above = setting.only_above_zero;
-    return (!key || (values()[key] === needed && inUse(settings[key]))) &&
+    const [other, unwanted] = setting.not_when;
+    return (!key || (values()[key] === needed && inUse(settings[key]))) && (!other || values()[other] !== unwanted) &&
       (!above.length || above.some((name) => values()[name] > 0 && inUse(settings[name])));
   }
 
@@ -116,11 +122,11 @@ export function createPanels({ items, title, search, fields, groups, details }, 
       get: () => get()[axis], set: (value, dragging) => set(get().map((old, index) => (index === axis ? value : old)), dragging),
     }).box);
     cells.forEach((cell, axis) => { cell.dataset.tip = `${AXES[axis][0]}, in meters`; });
-    return row(label, make("div", { className: "vector" }, ...cells), { back, help: "Side, forward and height, in meters" });
+    return row(label, make("div", { className: "vector" }, ...cells), { back, help: "Side, forward, and height above the ground below, in meters" });
   }
 
   const special = {
-    tiles: () => make("div", { className: "tile-grid" }, ...Object.keys(TILES).map(tiles)),
+    tiles: () => make("div", { className: "tile-grid" }, ...["mode", "goal", "facing", "told"].map(tiles)),
     start: () => vector("Location", START.map((key) => settings[key]), () => START.map((key) => values()[key]),
       (spot, dragging) => app.set(Object.fromEntries(START.map((key, axis) => [key, spot[axis]])), dragging),
       { text: "0, 0, 10", needed: () => START.some((key) => values()[key] !== settings[key].default), run: () => app.set(Object.fromEntries(START.map((key) => [key, settings[key].default]))) }),
@@ -132,6 +138,19 @@ export function createPanels({ items, title, search, fields, groups, details }, 
         [repair.disabled, destroy.disabled] = [!app.locked() && broken === 0, !app.locked() && broken === 4];
       });
       return make("div", {}, picker.element, live(make("div", { className: "actions" }, repair, destroy)));
+    },
+    ground_tiles: () => make("div", { className: "tile-grid" }, tiles("ground")),
+    ground_note: () => {
+      const words = make("p", { className: "message steep" });
+      const share = make("span", {});
+      words.setAttribute("role", "status");
+      words.append(share, make("br", {}), make("i", { ariaHidden: true }), "Striped slopes are too steep.");
+      const again = make("div", { className: "actions" }, make("button", { textContent: "New terrain", onclick: () => app.set({ ground_seed: Math.floor(Math.random() * (settings.ground_seed.high + 1)) }) }));
+      kit.watch(() => {
+        again.hidden = words.hidden = values().ground === "Flat";
+        share.textContent = `${Math.round(app.gentle * 100)}% of the arena is gentle enough to land on. `;
+      });
+      return make("div", {}, again, words);
     },
     accent: () => {
       const swatches = Object.entries(app.accents).map(([name, color]) => {
@@ -170,7 +189,7 @@ export function createPanels({ items, title, search, fields, groups, details }, 
     const get = () => values().route[index] || [0, 0, 1, 1];
     const change = (area, dragging) => app.set({ route: values().route.map((old, at) => (at === index ? area : old)) }, dragging);
     return [["Area", [
-      () => vector("Location", limits, get, (spot, dragging) => change([...spot, get()[3]], dragging)),
+      () => vector("Location", limits, () => get().slice(0, 3), (spot, dragging) => change([...spot, get()[3]], dragging)),
       () => {
         const { box, input } = number({ ...limits[3], unit: "m", get: () => get()[3], set: (radius, dragging) => change([...get().slice(0, 3), radius], dragging) });
         return row("Radius", box, { target: input, help: "The drone moves on once it is inside, within 1 m of the height" });
@@ -182,11 +201,17 @@ export function createPanels({ items, title, search, fields, groups, details }, 
     ]]];
   }
 
+  const KINDS = { state: "status", time: "breaks at", wear: "wear" };
+  function naming({ key }) {
+    const motor = MOTOR_KEYS.findIndex((name) => key.startsWith(`${name}_`));
+    return motor < 0 ? SHORT[key] : `${MOTOR_NAMES[motor]}, ${KINDS[key.slice(MOTOR_KEYS[motor].length + 1)]}`;
+  }
+
   function found(query) {
     const words = query.toLowerCase().split(/\s+/);
-    const hits = Object.values(settings).filter((item) => item.type !== "areas" && words.every((word) => `${item.label} ${SHORT[item.key] || ""} ${item.group}`.toLowerCase().includes(word)));
+    const hits = Object.values(settings).filter((item) => item.type !== "areas" && words.every((word) => `${item.label} ${SHORT[item.key] || ""} ${item.group} ${Object.values(TILES[item.key] || {}).flat().join(" ")}`.toLowerCase().includes(word)));
     const groups = new Map();
-    hits.forEach((item) => groups.set(item.group, [...(groups.get(item.group) || []), () => setting(item.key, item.label)]));
+    hits.forEach((item) => groups.set(item.group, [...(groups.get(item.group) || []), () => (TILES[item.key] ? make("div", { className: "tile-grid" }, tiles(item.key)) : setting(item.key, naming(item)))]));
     return [...groups];
   }
 
@@ -221,6 +246,7 @@ export function createPanels({ items, title, search, fields, groups, details }, 
       ...entry("motors", "Motors", { kind: "motors" }, broken ? `${broken} of 4 break` : "All work", ON_SCREEN.flatMap((motor) => entry("motors", MOTOR_NAMES[motor], { kind: "motor", index: motor }, state(motor)))),
       ...entry("pilot", "Pilot", { kind: "pilot" }, now.mode === "Fixed power" ? "Manual" : now.told === "Told which motor" ? "Recovery autopilot" : "Autopilot"),
       ...entry("route", "Route", { kind: "route" }, now.route.length ? `${now.route.length} area${now.route.length > 1 ? "s" : ""}` : "Hold place", now.route.flatMap((area, at) => entry("route", `Area ${at + 1}`, { kind: "area", index: at }, `${area[2]} m high`))),
+      ...entry("ground", "Terrain", { kind: "ground" }, now.ground === "Flat" ? "Flat" : `${now.ground}, ${now.ground_height} m`),
       ...entry("wind", "Wind", { kind: "wind" }, now.wind || now.sudden ? `${now.wind} m/s${now.sudden ? " and a gust" : ""}` : "Off"),
       ...entry("wear", "Wear", { kind: "wear" }, now.wear_speed ? `${now.wear_speed} h/s` : "Off"),
       ...entry("look", "Look", { kind: "look" }, app.look.accent),
@@ -242,7 +268,7 @@ export function createPanels({ items, title, search, fields, groups, details }, 
   function marks() {
     const now = values();
     const broken = MOTOR_KEYS.some((key) => now[`${key}_state`] === "Breaks");
-    const active = { wind: now.wind || now.sudden, wear: now.wear_speed, motors: broken, route: now.route.length };
+    const active = { ground: now.ground !== "Flat", wind: now.wind || now.sudden, wear: now.wear_speed, motors: broken, route: now.route.length };
     [...groups.children].forEach((button) => {
       const { group } = button.dataset;
       button.setAttribute("aria-pressed", app.sideOpen() && groupOf(app.selected.kind) === group);
@@ -264,8 +290,9 @@ export function createPanels({ items, title, search, fields, groups, details }, 
       title.replaceChildren(make("span", { className: "glyph", innerHTML: ICONS[kind === "area" ? "area" : icon] }), query ? "Results" : names[kind] || groupName);
       const sheet = query ? found(query) : kind === "motor" ? motorSheet(index) : kind === "area" ? areaSheet(index) : SHEETS[kind];
       const sections = sheet.map(([name, rows]) => {
-        const section = make("details", { open: !closed.has(name) }, make("summary", { innerHTML: ICONS.down }, name),
-          ...rows.map((entry) => (typeof entry === "function" ? entry() : special[entry] ? special[entry]() : setting(entry))));
+        const cells = rows.map((entry) => (typeof entry === "function" ? entry() : special[entry] ? special[entry]() : setting(entry)));
+        if (!query && sheet.length === 1) return make("div", { className: "plain" }, ...cells);
+        const section = make("details", { open: !closed.has(name) }, make("summary", { innerHTML: ICONS.down }, name), ...cells);
         section.ontoggle = () => (section.open ? closed.delete(name) : closed.add(name));
         return section;
       });
@@ -276,7 +303,10 @@ export function createPanels({ items, title, search, fields, groups, details }, 
     const locked = app.locked();
     lock.hidden = !locked || kind === "look";
     search.hidden = !lock.hidden;
-    fields.querySelectorAll("details").forEach((section) => { section.hidden = [...section.children].slice(1).every((node) => node.hidden); });
+    fields.querySelectorAll("details").forEach((section) => { section.hidden = [...section.children].slice(1).every((node) => node.hidden || (node.matches(".tile-grid") && [...node.children].every((tile) => tile.hidden))); });
+    const all = [...fields.querySelectorAll("details")];
+    fields.querySelector(".unused")?.remove();
+    if (query && all.length && all.every((section) => section.hidden)) fields.append(make("p", { className: "message unused", textContent: "That setting only counts with another choice, such as a different pilot or more wind." }));
     fields.querySelectorAll(".row, .actions, .tiles").forEach((node) => { node.inert = locked && !("live" in node.dataset); });
   }
 

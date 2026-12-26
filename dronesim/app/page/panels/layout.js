@@ -1,12 +1,17 @@
 const SAVED = "drone-layout";
 const RAIL = 52;
 const LIMITS = { side: [272, 640], outliner: [90, 900], graph: [70, 420] };
-const START = { side: 356, outliner: 252, graph: 116, sideOpen: null, outlinerOpen: true, graphOpen: true };
-const HEADER = 44;
+const START = { side: 356, outliner: 252, graph: 116, sideOpen: true, outlinerOpen: true, graphOpen: true };
+const SMALL = { ...START, sideOpen: false, outlinerOpen: false };
+const SHAPES = { wide: { ...START, sideOpen: innerWidth >= 900 }, sheet: SMALL, short: { ...SMALL, side: 300, graphOpen: false } };
+const SHEET = 0.56;
+const [HEADER, TALL_HEADER, ROOMY] = [44, 84, 620];
 const SMALLEST_VIEW = 260;
 
 export const calm = () => document.body.classList.contains("calm") || matchMedia("(prefers-reduced-motion: reduce)").matches;
-export const grown = () => (document.body.classList.contains("large") ? 1.15 : 1);
+export const grown = () => (document.body.classList.contains("large") ? 1.25 : 1);
+export const short = () => matchMedia("(max-height: 520px)").matches;
+export const shape = () => (short() ? "short" : matchMedia("(max-width: 700px)").matches ? "sheet" : "wide");
 
 export function recall(key) {
   try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; }
@@ -38,34 +43,52 @@ export function dragged(handle, { start, move, end }) {
 
 export function createLayout({ work, side, handles, toggles, onChange }) {
   const saved = recall(SAVED);
-  const state = { ...START };
-  Object.keys(START).forEach((key) => { if (typeof saved[key] === typeof (START[key] ?? true)) state[key] = saved[key]; });
-  state.sideOpen ??= innerWidth >= 900;
+  const states = Object.fromEntries(Object.entries(SHAPES).map(([name, start]) => {
+    const old = (name === "wide" ? saved.wide || saved : saved[name]) || {};
+    return [name, { ...start, ...Object.fromEntries(Object.keys(start).filter((key) => typeof old[key] === typeof start[key]).map((key) => [key, old[key]])) }];
+  }));
+  let form = shape();
+  let state = states[form];
+  const keep = () => remember(SAVED, states);
 
   const room = () => ({ side: work.clientWidth - RAIL - SMALLEST_VIEW, outliner: work.clientHeight - 180, graph: work.clientHeight - HEADER - 180 });
-  const fit = (key, value) => Math.round(Math.max(LIMITS[key][0], Math.min(LIMITS[key][1], room()[key], value)));
+  const usual = (key, value) => (key === "outliner" && value === START.outliner && work.clientHeight > 1200 ? 400 : value);
+  const fit = (key, value) => Math.round(Math.max(LIMITS[key][0], Math.min(LIMITS[key][1], room()[key], usual(key, value))));
 
   function apply(glide = true) {
+    form = shape();
+    state = states[form];
+    const sheet = form === "sheet";
     const width = Math.min(fit("side", state.side), work.clientWidth - RAIL);
     const graph = fit("graph", state.graph);
+    const beside = RAIL + (state.sideOpen && !sheet ? width : 0);
+    const header = form !== "short" && work.clientWidth - beside <= ROOMY ? TALL_HEADER : HEADER;
+    const floor = header + (state.graphOpen ? graph : 0);
+    const raised = Math.round(work.clientHeight * SHEET);
     const style = document.body.style;
     style.setProperty("--side", `${width}px`);
-    style.setProperty("--cover", `${RAIL + (state.sideOpen ? width : 0)}px`);
+    style.setProperty("--cover", `${beside}px`);
+    style.setProperty("--sheet", `${raised}px`);
+    style.setProperty("--header", `${header}px`);
     style.setProperty("--outliner", `${fit("outliner", state.outliner)}px`);
     style.setProperty("--graph", `${graph}px`);
-    style.setProperty("--floor", `${HEADER + (state.graphOpen ? graph : 0)}px`);
+    style.setProperty("--floor", `${floor}px`);
     [["side", "sideOpen"], ["outliner", "outlinerOpen"], ["graph", "graphOpen"]].forEach(([name, key]) => {
       document.body.classList.toggle(`${name}-closed`, !state[key]);
       toggles[name].forEach((button) => button.setAttribute("aria-expanded", state[key]));
     });
     side.inert = !state.sideOpen;
-    onChange({ right: RAIL + (state.sideOpen ? width : 0), bottom: HEADER + (state.graphOpen ? graph : 0), glide: glide && !calm() });
+    onChange({ right: beside, bottom: sheet && state.sideOpen ? raised : floor, glide: glide && !calm() });
+    Object.entries(handles).forEach(([key, handle]) => {
+      const now = { side: width, outliner: fit("outliner", state.outliner), graph }[key];
+      Object.entries({ valuemin: LIMITS[key][0], valuemax: Math.max(now, Math.min(LIMITS[key][1], room()[key])), valuenow: now }).forEach(([name, value]) => handle.setAttribute(`aria-${name}`, Math.round(value)));
+    });
   }
 
   function open(name, value = !state[`${name}Open`]) {
     if (state[`${name}Open`] === value) return;
     state[`${name}Open`] = value;
-    remember(SAVED, state);
+    keep();
     apply();
   }
 
@@ -81,16 +104,16 @@ export function createLayout({ work, side, handles, toggles, onChange }) {
         if (key !== "outliner") state[`${key}Open`] = !shut;
         apply(false);
       },
-      end: () => remember(SAVED, state),
+      end: keep,
     });
-    handle.ondblclick = () => { state[key] = START[key]; remember(SAVED, state); apply(); };
+    handle.ondblclick = () => { state[key] = SHAPES[form][key]; keep(); apply(); };
     handle.onkeydown = (event) => {
       const steps = { ArrowLeft: -x, ArrowRight: x, ArrowUp: -y, ArrowDown: y };
       if (!steps[event.key]) return;
       event.preventDefault();
       event.stopPropagation();
       state[key] = fit(key, state[key] + steps[event.key] * 20);
-      remember(SAVED, state);
+      keep();
       apply(false);
     };
   });

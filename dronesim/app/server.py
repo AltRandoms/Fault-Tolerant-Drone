@@ -91,7 +91,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
-            if self.path not in ("/run", "/training") or self.headers.get("Content-Type") != "application/json":
+            if self.path not in ("/run", "/ground", "/training") or self.headers.get("Content-Type") != "application/json":
                 raise ValueError("Unknown request")
             length = int(self.headers.get("Content-Length", 0))
             if length < 0:
@@ -99,6 +99,8 @@ class Handler(BaseHTTPRequestHandler):
             wish = json.loads(self.rfile.read(length))
             if self.path == "/run":
                 self.reply(200, DESK.run(wish))
+            elif self.path == "/ground":
+                self.reply(200, json.dumps(sandbox.describe_ground(wish)).encode())
             else:
                 self.reply(200, json.dumps(self.server.trainer.ask(wish)).encode())
         except (AttributeError, KeyError, OverflowError, RecursionError, TypeError, ValueError) as problem:
