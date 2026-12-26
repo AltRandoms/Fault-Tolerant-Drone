@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drone app</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<aside>
+<div class="labs" id="labs"></div>
+<h2>Try one</h2>
+<div class="presets" id="presets"></div>
+<div id="settings"></div>
+<button id="reset">Reset settings</button>
+<p class="hint">Space plays or pauses. Left and right arrows step through the flight. F jumps to the failure.</p>
+</aside>
+<main>
+<canvas id="scene" role="img" aria-label="3D view of the drone. The table below lists its height, speed and tilt."></canvas>
+<footer>
+<div class="controls">
+<button id="play">Play</button>
+<button id="to-failure">Go to failure</button>
+<input id="scrub" type="range" min="0" step="1" value="0" aria-label="Flight time">
+<span id="clock"></span>
+<select id="pace" aria-label="Playback speed"><option value="0.25">Quarter speed</option><option value="0.5">Half speed</option><option value="1" selected>Normal speed</option><option value="2">Double speed</option></select>
+<label class="check"><input id="ghost" type="checkbox" checked>Show last run</label>
+</div>
+<div class="table"><table><thead><tr id="names"></tr></thead><tbody><tr id="numbers"></tr></tbody></table></div>
+<p id="status" aria-live="polite"></p>
+<p id="power-note"></p>
+<details id="compare" open><summary>Compare with last run</summary><div class="table"><table><thead><tr id="compare-names"></tr></thead><tbody><tr id="compare-now"></tr><tr id="compare-last"></tr></tbody></table></div></details>
+</footer>
+</main>
+<script src="/scene.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
