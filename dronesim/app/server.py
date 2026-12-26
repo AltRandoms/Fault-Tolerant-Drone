@@ -18,9 +18,10 @@ PAGE = Path(__file__).parent / "page"
 PAGES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
-    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-    "/drone.js": ("drone.js", "text/javascript; charset=utf-8"),
-    "/scene.js": ("scene.js", "text/javascript; charset=utf-8"),
+    **{
+        f"/{name}.js": (f"{name}.js", "text/javascript; charset=utf-8")
+        for name in ("app", "drone", "panels", "renderer", "timeline", "viewport")
+    },
 }
 
 

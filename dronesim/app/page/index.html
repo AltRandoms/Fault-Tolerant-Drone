@@ -3,38 +3,53 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Drone app</title>
+<title>Drone sandbox</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<aside>
-<div class="labs" id="labs"></div>
-<h2>Try one</h2>
-<div class="presets" id="presets"></div>
-<div id="settings"></div>
-<button id="reset">Reset settings</button>
-<p class="hint">Space plays or pauses. Left and right arrows step through the flight. F jumps to the failure.</p>
-</aside>
-<main>
-<canvas id="scene" role="img" aria-label="3D view of the drone. The table below lists its height, speed and tilt."></canvas>
-<footer>
-<div class="controls">
-<button id="play">Play</button>
-<button id="to-failure">Go to failure</button>
-<input id="scrub" type="range" min="0" step="1" value="0" aria-label="Flight time">
-<span id="clock"></span>
-<select id="pace" aria-label="Playback speed"><option value="0.25">Quarter speed</option><option value="0.5">Half speed</option><option value="1" selected>Normal speed</option><option value="2">Double speed</option></select>
-<label class="check"><input id="ghost" type="checkbox" checked>Show last run</label>
+<header id="toolbar">
+<label class="scenario">Scenario <select id="scenario"></select></label>
+<span class="gap"></span>
+<div class="cluster" role="group" aria-label="Tools">
+<button id="tool-select" title="Select and move (1)"><svg viewBox="0 0 16 16"><path d="M3 1.5 13 8l-4.4 1L6.5 13.5z"/></svg>Select</button>
+<button id="tool-area" title="Click or drag in the scene to add an area (2)"><svg viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.6" d="M8 2.2a5.8 5.8 0 1 0 0 11.6A5.8 5.8 0 0 0 8 2.2M8 5.5v5M5.5 8h5"/></svg>Add area</button>
 </div>
-<div class="table"><table><thead><tr id="names"></tr></thead><tbody><tr id="numbers"></tr></tbody></table></div>
-<p id="status" aria-live="polite"></p>
-<p id="power-note"></p>
-<details id="compare" open><summary>Compare with last run</summary><div class="table"><table><thead><tr id="compare-names"></tr></thead><tbody><tr id="compare-now"></tr><tr id="compare-last"></tr></tbody></table></div></details>
-</footer>
+<div class="cluster" role="group" aria-label="Flight">
+<button id="play" class="play" title="Play or pause (Space)"><svg viewBox="0 0 16 16"><path id="play-icon" d="M4 2.5v11l9-5.5z"/></svg><span id="play-word">Play</span></button>
+<button id="stop" title="Back to the start (Esc)"><svg viewBox="0 0 16 16"><path d="M3.5 3.5h9v9h-9z"/></svg>Stop</button>
+<select id="pace" aria-label="Playback speed"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+</div>
+<span class="gap"></span>
+<div class="cluster" role="group" aria-label="View">
+<button id="follow" title="Keep the camera with the drone">Follow</button>
+<button id="focus" title="Zoom to what is selected (F)">Focus</button>
+<button id="overview" title="Fit the whole flight (Home)">Show all</button>
+</div>
+<div class="cluster" role="group" aria-label="Edit">
+<button id="undo" title="Undo the last change (Ctrl+Z)">Undo</button>
+<button id="reset" title="Put every setting back">Reset</button>
+</div>
+</header>
+<main>
+<section id="stage" aria-label="Scene">
+<canvas id="scene" tabindex="0" role="img" aria-label="3D view of the drone and its route. Live data beside it lists the numbers."></canvas>
+<canvas id="labels" aria-hidden="true"></canvas>
+<div id="data"></div>
+<p id="hint"></p>
+</section>
+<section id="flight" aria-label="Flight">
+<div class="summary"><strong id="status" role="status"></strong><span id="note"></span></div>
+<div class="graph"><div class="graph-side"><label for="metric">Graph</label><select id="metric"></select><span id="clock"></span></div>
+<canvas id="timeline" tabindex="0" role="slider" aria-label="Flight time" aria-valuemin="0"></canvas></div>
+</section>
 </main>
-<script src="/drone.js"></script>
-<script src="/scene.js"></script>
-<script src="/app.js"></script>
+<aside>
+<section id="outliner" aria-label="Outliner"><h2>Outliner</h2><div id="items"></div></section>
+<section id="details" aria-label="Details"><h2 id="details-title">Details</h2>
+<input id="search" type="search" placeholder="Search every setting" aria-label="Search every setting">
+<div id="fields"></div></section>
+</aside>
+<script type="module" src="/app.js"></script>
 </body>
 </html>

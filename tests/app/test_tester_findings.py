@@ -128,7 +128,7 @@ def test_each_drone_needs_its_own_failure():
 
 @pytest.mark.parametrize("start, target", [(10, 30), (1, 10), (10, 16)])
 def test_the_3d_autopilot_can_climb_a_long_way(start, target):
-    result = app.LABS["three_d"].run({"height": start, "target_height": target})
+    result = app.LABS["three_d"].run({"height": start, "route": [[4, 4, target, 1]]})
     assert result["impactTime"] is None
     assert result["height"][-1] == pytest.approx(target, abs=0.5)
     assert max(result["tilt"]) < 45

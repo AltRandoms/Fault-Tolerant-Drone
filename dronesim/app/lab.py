@@ -46,6 +46,34 @@ class Choice:
 
 
 @dataclass(frozen=True)
+class Areas:
+    key: str
+    label: str
+    limits: tuple
+    most: int
+    default: tuple = ()
+    group: str = "Route"
+    only_when: tuple = ()
+    only_above_zero: tuple = ()
+
+    def clean(self, value):
+        if not isinstance(value, (list, tuple)) or len(value) > self.most:
+            raise ValueError(f"{self.label} must be a list of up to {self.most} areas")
+        return [self.clean_area(area) for area in value]
+
+    def clean_area(self, area):
+        if not isinstance(area, (list, tuple)) or len(area) != len(self.limits):
+            raise ValueError(f"Each area needs {len(self.limits)} numbers")
+        numbers = [float(number) for number in area]
+        if not all(map(math.isfinite, numbers)):
+            raise ValueError("Each area needs real numbers")
+        return [min(high, max(low, number)) for number, (low, high) in zip(numbers, self.limits)]
+
+    def describe(self):
+        return {**vars(self), "type": "areas"}
+
+
+@dataclass(frozen=True)
 class Lab:
     key: str
     name: str

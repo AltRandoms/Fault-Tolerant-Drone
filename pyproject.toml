@@ -16,7 +16,7 @@ packages = { find = { include = ["dronesim*"] } }
 
 [tool.setuptools.package-data]
 "dronesim.app" = ["page/*"]
-"dronesim.lessons" = ["*.html"]
+"dronesim.lessons" = ["*.html", "viewer/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

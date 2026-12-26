@@ -4,7 +4,7 @@ import torch
 
 from dronesim.engine.damage import MOST_HOVER_POWER, HoverPower
 from dronesim.app.drone_sliders import AIRFLOW_SLIDER, AIR_SLIDER, LIFT_SLIDER, MASS_SLIDER, SIZE_SLIDER
-from dronesim.app.lab import Choice, Lab, Slider
+from dronesim.app.lab import Areas, Choice, Lab, Slider
 from dronesim.engine.landing import describe_landing, landing_problems, touchdown
 from dronesim.engine.sensors import Sensors
 from dronesim.engine.typical_drone import (
@@ -30,22 +30,11 @@ from dronesim.engine.drone import Drone, Failure, Start
 from dronesim.pilots.ordinary import pid_autopilot
 from dronesim.engine.quick_drone import axes_of, fly_quick
 from dronesim.pilots.recovery import recovery_autopilot
+from dronesim.pilots.route import Route
 
-FAILURES = {
-    "None": (),
-    "Front left": (1,),
-    "Back left": (2,),
-    "Two opposite": (0, 2),
-    "Both left motors": (1, 2),
-}
-
-WORN = {
-    "Every motor": (0, 1, 2, 3),
-    "Front left": (1,),
-    "Front right": (0,),
-    "Back left": (2,),
-    "Back right": (3,),
-}
+MOTORS = ("front_right", "front_left", "back_left", "back_right")
+MOTOR_NAMES = tuple(name.replace("_", " ").capitalize() for name in MOTORS)
+MOST_FRAMES = 4000
 
 PILOT = ("mode", "Autopilot")
 HANDS = ("mode", "Fixed power")
@@ -60,28 +49,32 @@ SETTINGS = (
     AIR_SLIDER,
     AIRFLOW_SLIDER,
     Slider("delay", "Motor delay", 0, 0.3, 0.01, MOTOR_DELAY, "s", "Drone", PILOT),
-    Slider("height", "Starting height", 1, 30, 0.5, 10, "m", "Start"),
+    Slider("start_side", "Starting side", -20, 20, 0.1, 0, "m", "Start"),
+    Slider("start_forward", "Starting forward", -20, 20, 0.1, 0, "m", "Start"),
+    Slider("height", "Starting height", 1, 30, 0.1, 10, "m", "Start"),
     Slider("lean_side", "Lean sideways (right is positive)", -180, 180, 5, 0, "°", "Start"),
     Slider("lean_forward", "Lean forward", -90, 90, 5, 0, "°", "Start"),
     Slider("spin", "Spin (counterclockwise is positive)", -5, 5, 0.1, 0, "turns/s", "Start"),
     Choice("mode", "Control", ("Autopilot", "Fixed power"), "Autopilot", "Flying"),
     Choice("goal", "Autopilot's goal", ("Stay in the air", "Land"), "Stay in the air", "Flying", PILOT),
-    Slider("target_height", "Target height", 1, 30, 0.5, 10, "m", "Flying", PILOT),
-    Slider("target_side", "Target sideways", -15, 15, 0.5, 4, "m", "Flying", PILOT),
-    Slider("target_forward", "Target forward", -15, 15, 0.5, 4, "m", "Flying", PILOT),
+    Slider("duration", "Flight length", 5, 60, 1, 20, "s", "Flying"),
+    Areas("route", "Route", ((-20, 20), (-20, 20), (1, 30), (0.5, 6)), 12, only_when=PILOT),
     Slider("front_left", "Front left motor", 0, 100, 0.5, 50, "%", "Flying", HANDS),
     Slider("front_right", "Front right motor", 0, 100, 0.5, 50, "%", "Flying", HANDS),
     Slider("back_left", "Back left motor", 0, 100, 0.5, 40, "%", "Flying", HANDS),
     Slider("back_right", "Back right motor", 0, 100, 0.5, 40, "%", "Flying", HANDS),
-    Choice("failure", "Motors that fail", tuple(FAILURES), "None", "Failure"),
-    Slider("failure_time", "Failure time", 0, 6, 0.1, 2, "s", "Failure"),
+    *(
+        Choice(f"{motor}_state", f"{name} motor", ("Works", "Breaks"), "Works", "Failure")
+        for motor, name in zip(MOTORS, MOTOR_NAMES)
+    ),
+    Slider("failure_time", "Break time", 0, 30, 0.1, 2, "s", "Failure"),
     Choice("told", "Autopilot after a failure", ("Not told", "Told which motor"), "Not told", "Failure", PILOT),
     Slider("notice", "Time to notice the failure", 0, 1, 0.01, 0, "s", "Failure", TOLD),
     Slider("control_delay", "Control delay", 0, 50, 5, 10, "ms", "Sensors and delay", PILOT),
     Slider("sensor_error", "Sensor error", 0, 5, 0.5, 1, "× typical", "Sensors and delay", PILOT),
     Slider("wind", "Wind speed, 10 m up", 0, 20, 0.5, 0, "m/s", "Wind"),
     Slider("sudden", "Sudden 2-second gust", 0, 20, 0.5, 0, "m/s extra", "Wind"),
-    Slider("sudden_time", "Sudden gust starts", 0, 6, 0.1, 2, "s", "Wind", only_above_zero=("sudden",)),
+    Slider("sudden_time", "Sudden gust starts", 0, 30, 0.1, 2, "s", "Wind", only_above_zero=("sudden",)),
     Slider(
         "wind_way",
         "Pushes toward (0 is forward, 90 is right)",
@@ -92,25 +85,49 @@ SETTINGS = (
     Slider("gustiness", "Strength of natural gusts", 0, 3, 0.5, 1, "× typical", "Wind", only_above_zero=("wind",)),
     Slider("wind_seed", "Gust pattern number", 1, 100, 1, 1, "", "Wind", only_above_zero=("gustiness",)),
     Slider("wear_speed", "Wear speed, until a motor fails", 0, 50, 1, 0, "hours per second", "Wear"),
-    Slider("worn", "Wear at the start", 0, 95, 1, 0, "%", "Wear"),
-    Choice("worn_motor", "Motors worn at the start", tuple(WORN), "Every motor", "Wear"),
+    *(
+        Slider(f"{motor}_wear", f"{name} wear at the start", 0, 95, 1, 0, "%", "Wear")
+        for motor, name in zip(MOTORS, MOTOR_NAMES)
+    ),
     Choice("quits", "Worn motors can fail", ("On", "Off"), "On", "Wear"),
     Slider("luck", "Random seed", 1, 100, 1, 1, "", "Wear", QUITS),
 )
 
-STAY = {"target_side": 0, "target_forward": 0}
-SPINNING_TOP = {
-    "mode": "Fixed power",
-    "front": 50,
-    "failure": "Two opposite",
-    "failure_time": 0,
-    "front_left": 98,
-    "back_right": 98,
-}
+
+
+def breaking(*motors):
+    return {f"{motor}_state": "Breaks" for motor in motors}
+
+
+TOLD_PILOT = {"told": "Told which motor"}
+OPPOSITE = breaking("front_right", "back_left")
+LOOP = [[-8, 6, 8, 2], [0, 14, 12, 2], [9, 5, 6, 2], [0, 0, 10, 1]]
 
 PRESETS = {
-    "Fly to a target": {},
-    "Start tilted": {**STAY, "lean_side": 60, "lean_forward": 45},
+    "Fly a route": {"route": LOOP},
+    "Hover": {},
+    "Start tilted": {"lean_side": 60, "lean_forward": 45},
+    "Land": {"goal": "Land"},
+    "Lose one motor": breaking("front_left"),
+    "Lose two opposite": OPPOSITE,
+    "Lose one side": breaking("front_left", "back_left"),
+    "Lose every motor": breaking(*MOTORS),
+    "Recover from one": {**breaking("front_left"), **TOLD_PILOT},
+    "Recover from two": {**OPPOSITE, **TOLD_PILOT, "lift": 500},
+    "Recover on a route": {
+        **breaking("front_left"),
+        **TOLD_PILOT,
+        "route": LOOP,
+        "failure_time": 4,
+        "duration": 40,
+    },
+    "Land on two motors": {**OPPOSITE, **TOLD_PILOT, "goal": "Land"},
+    "Calm day": {"wind": 1.5},
+    "Windy day": {"wind": 8},
+    "Sudden gust": {"wind": 3, "sudden": 12},
+    "Recover in wind": {**breaking("front_left"), **TOLD_PILOT, "wind": 8},
+    "One weak motor": {"front_left_wear": 95, "quits": "Off", "route": [[4, 4, 10, 1]]},
+    "Wear out": {"front_left_wear": 80, "wear_speed": 3, "luck": 7},
     "Turn on the spot": {
         "mode": "Fixed power",
         "front": 50,
@@ -119,25 +136,14 @@ PRESETS = {
         "front_right": 40,
         "back_left": 40,
     },
-    "Lose one motor": {**STAY, "failure": "Front left"},
-    "Lose two opposite": {**STAY, "failure": "Two opposite"},
-    "Recover from one": {**STAY, "failure": "Front left", "told": "Told which motor"},
-    "Recover from two": {**STAY, "failure": "Two opposite", "told": "Told which motor", "lift": 500},
-    "Land": {**STAY, "goal": "Land"},
-    "Land on two motors": {
-        **STAY,
-        "goal": "Land",
-        "failure": "Two opposite",
-        "told": "Told which motor",
+    "Spinning top": {
+        **OPPOSITE,
+        "mode": "Fixed power",
+        "front": 50,
+        "failure_time": 0,
+        "front_left": 98,
+        "back_right": 98,
     },
-    "Calm day": {**STAY, "wind": 1.5},
-    "Windy day": {**STAY, "wind": 8},
-    "Sudden gust": {**STAY, "wind": 3, "sudden": 12},
-    "Recover in wind": {**STAY, "wind": 8, "failure": "Front left", "told": "Told which motor"},
-    "One weak motor": {"worn": 95, "worn_motor": "Front left", "quits": "Off"},
-    "Wear out": {**STAY, "worn": 80, "worn_motor": "Front left", "wear_speed": 3, "luck": 7},
-    "Lose one side": {**STAY, "failure": "Both left motors"},
-    "Spinning top": SPINNING_TOP,
 }
 
 
@@ -160,7 +166,7 @@ def can_recover(failure):
 
 
 def wear_of(values):
-    start = tuple(values["worn"] / 100 * (motor in WORN[values["worn_motor"]]) for motor in range(4))
+    start = tuple(values[f"{motor}_wear"] / 100 for motor in MOTORS)
     quits = values["quits"] == "On"
     return Wear(start, values["wear_speed"], breaking_points(int(values["luck"]), start) if quits else NEVER)
 
@@ -183,6 +189,8 @@ def first_failure(times):
 def describe_damage(drone, strengths, lost):
     if not lost:
         return ""
+    if len(lost) == 4:
+        return " After the failure, no motors are left."
     left = [0.0 if motor in lost else part for motor, part in enumerate(strengths)]
     needed = HoverPower([drone]).needed(torch.tensor([left], dtype=torch.float64)).item()
     if math.isinf(needed):
@@ -222,12 +230,13 @@ def simulate(values):
         spin_drag=tuple(air * drag for drag in spin_drag(size)),
     )
     start = Start(
-        position=(0, 0, values["height"]),
+        position=(values["start_side"], values["start_forward"], values["height"]),
         attitude=starting_attitude(values["lean_side"], values["lean_forward"]),
         turning=(0, 0, values["spin"] * 2 * math.pi),
     )
-    target = (values["target_side"], values["target_forward"], values["target_height"])
-    failure = Failure(FAILURES[values["failure"]], values["failure_time"])
+    points = values["route"] or [start.position]
+    broken = tuple(index for index, motor in enumerate(MOTORS) if values[f"{motor}_state"] == "Breaks")
+    failure = Failure(broken, values["failure_time"])
     wear = wear_of(values)
     wind = Wind(
         values["wind"],
@@ -243,31 +252,32 @@ def simulate(values):
     told = values["mode"] == "Autopilot" and values["told"] == "Told which motor"
 
     def fly(heard):
+        route = Route(points, land)
         if can_recover(heard):
-            steer = recovery_autopilot(drone, target, heard, values["notice"], land=land, control_delay=delay).steer
+            steer = recovery_autopilot(drone, route, heard, values["notice"], land=land, control_delay=delay).steer
         elif values["mode"] == "Autopilot":
-            steer = pid_autopilot(drone, target, land=land).steer
+            steer = pid_autopilot(drone, route, land=land).steer
         else:
-            names = ("front_right", "front_left", "back_left", "back_right")
-            power = [values[name] / 100 for name in names]
+            power = [values[motor] / 100 for motor in MOTORS]
             steer = lambda time, state: power
-        duration = 20 if land and values["mode"] == "Autopilot" else 8
-        flight = fly_quick(drone, start, steer, duration, failure, wear=wear, wind=wind, **realism)
-        return flight, quit_times(flight, failure, wear)
+        flight = fly_quick(drone, start, steer, values["duration"], failure, wear=wear, wind=wind, **realism)
+        return flight, quit_times(flight, failure, wear), route.reached
 
-    flight, times = fly(Failure())
+    flight, times, reached = fly(Failure())
     heard = first_failure(times)
     if told and can_recover(heard):
-        flight, times = fly(heard)
+        flight, times, reached = fly(heard)
     lost = tuple(motor for motor in range(4) if times[motor] is not None)
     note = describe_lift(values, flight, lost, drone)
     if told and lost and not can_recover(heard):
         note += " The recovery autopilot can't handle this failure, so the ordinary one keeps flying."
 
-    states = flight.states
+    every = max(1, math.ceil((len(flight.time) - 1) / MOST_FRAMES))
+    ages = flight.wear[::every]
+    states, powers = flight.states[::every], flight.powers[::every]
     axes = [axes_of(*state[6:10]) for state in states]
     result = {
-        "time": flight.time,
+        "time": flight.time[::every],
         "side": [state[0] for state in states],
         "forward": [state[1] for state in states],
         "height": [state[2] for state in states],
@@ -276,25 +286,26 @@ def simulate(values):
         "tilt": [lean_of(rows) for rows in axes],
         "axes": axes,
         "spin": [state[12] / (2 * math.pi) for state in states],
-        "power": flight.powers,
+        "power": powers,
         "failed": list(lost),
         "failedAt": times,
         "failureTime": first_failure(times).time,
         "effort": [
-            [lift / remaining_lift(age) for lift, age in zip(lifts, ages)]
-            for lifts, ages in zip(flight.powers, flight.wear)
+            [lift / remaining_lift(age) for lift, age in zip(lifts, now)]
+            for lifts, now in zip(powers, ages)
         ],
         "wear": flight.wear[-1],
-        "ages": [[round(age, 3) for age in ages] for ages in flight.wear] if max(flight.wear[-1]) > 0 else None,
-        "wind": [air[:3] for air in flight.wind],
+        "ages": [[round(age, 3) for age in now] for now in ages] if max(flight.wear[-1]) > 0 else None,
+        "wind": [air[:3] for air in flight.wind[::every]],
         "impactTime": flight.impact_time,
         "impactSpeed": None,
         "power_note": note,
         "problems": [],
+        "reached": [],
         "outcome": "Still flying",
     }
-    if values["mode"] == "Autopilot":
-        result["target"] = [target[0], target[2], target[1]]
+    if values["mode"] == "Autopilot" and values["route"]:
+        result["reached"] = reached
     if flight.impact:
         measured = touchdown(torch.tensor([flight.impact], dtype=torch.float64))[0].tolist()
         result["impactSpeed"] = math.hypot(*flight.impact[3:6])

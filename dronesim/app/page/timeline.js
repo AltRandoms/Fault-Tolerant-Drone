@@ -1,0 +1,174 @@
+import { MOTOR_NAMES } from "/drone.js";
+
+export const MOTOR_COLORS = ["#f2b134", "#4da3ff", "#5fd38d", "#ea7fd0"];
+const ORDER = [1, 0, 2, 3];
+
+export const METRICS = {
+  Height: { unit: "m", low: 0, series: (flight) => [flight.height] },
+  Speed: { unit: "m/s", low: 0, series: (flight) => [flight.sideSpeed.map((speed, frame) => Math.hypot(speed, flight.upSpeed[frame]))] },
+  Climb: { unit: "m/s", series: (flight) => [flight.upSpeed] },
+  Tilt: { unit: "°", low: 0, series: (flight) => [flight.tilt] },
+  Spin: { unit: "turns/s", series: (flight) => [flight.spin] },
+  "Motor power": { unit: "%", low: 0, high: 100, motors: true, series: (flight) => [0, 1, 2, 3].map((motor) => flight.effort.map((row) => row[motor] * 100)) },
+  "Wind speed": { unit: "m/s", low: 0, series: (flight) => [flight.wind.map((wind) => Math.hypot(...wind))] },
+};
+
+const PADDING = { left: 46, right: 14, top: 19, bottom: 17 };
+
+function niceStep(span, count) {
+  const rough = span / count;
+  const power = 10 ** Math.floor(Math.log10(rough));
+  return [1, 2, 5, 10].map((share) => share * power).find((step) => step >= rough);
+}
+
+export function createTimeline(canvas, seek) {
+  const pen = canvas.getContext("2d");
+  let state = null;
+  let cache = {};
+  let over = null;
+  let dragging = false;
+
+  const plot = () => ({ left: PADDING.left, top: PADDING.top, wide: canvas.clientWidth - PADDING.left - PADDING.right, tall: canvas.clientHeight - PADDING.top - PADDING.bottom });
+
+  function prepared() {
+    const { flight, metric } = state;
+    if (cache.flight === flight && cache.metric === metric) return cache;
+    const kind = METRICS[metric];
+    const series = kind.series(flight);
+    let low = kind.low ?? Infinity;
+    let high = kind.high ?? -Infinity;
+    series.forEach((list) => list.forEach((value) => { low = Math.min(low, value); high = Math.max(high, value); }));
+    if (high - low < 1) { high += 0.5; if (kind.low === undefined) low -= 0.5; }
+    const step = niceStep(high - low, 3);
+    cache = { flight, metric, series, low: Math.floor(low / step + 1e-9) * step, high: Math.ceil(high / step - 1e-9) * step, step };
+    return cache;
+  }
+
+  const frameAt = (time) => Math.min(state.flight.time.length - 1, Math.max(0, Math.floor(time / state.flight.time[1] + 1e-6)));
+
+  function timeAt(event) {
+    const { left, wide } = plot();
+    const end = state.flight.time[state.flight.time.length - 1];
+    return Math.min(end, Math.max(0, ((event.clientX - canvas.getBoundingClientRect().left - left) / wide) * end));
+  }
+
+  canvas.onpointerdown = (event) => {
+    if (!state?.flight) return;
+    dragging = true;
+    canvas.setPointerCapture(event.pointerId);
+    seek(timeAt(event));
+  };
+  canvas.onpointermove = (event) => {
+    if (!state?.flight) return;
+    over = timeAt(event);
+    if (dragging) seek(over);
+    else draw();
+  };
+  canvas.onpointerup = canvas.onpointercancel = () => { dragging = false; };
+  canvas.onpointerleave = () => { over = null; if (state?.flight) draw(); };
+  new ResizeObserver(() => { if (state?.flight) draw(); }).observe(canvas);
+
+  function draw() {
+    const ratio = window.devicePixelRatio || 1;
+    const [width, height] = [canvas.clientWidth, canvas.clientHeight];
+    const [pixelsWide, pixelsTall] = [Math.round(width * ratio), Math.round(height * ratio)];
+    if (canvas.width !== pixelsWide || canvas.height !== pixelsTall) Object.assign(canvas, { width: pixelsWide, height: pixelsTall });
+    pen.setTransform(ratio, 0, 0, ratio, 0, 0);
+    pen.clearRect(0, 0, width, height);
+    const { flight, clock, metric, events, motor } = state;
+    const { series, low, high, step } = prepared();
+    const { left, top, wide, tall } = plot();
+    if (wide < 40) return;
+    const end = flight.time[flight.time.length - 1];
+    const x = (time) => left + (time / end) * wide;
+    const y = (value) => top + tall - ((value - low) / (high - low)) * tall;
+    pen.font = '11px Roboto, "Segoe UI", system-ui, sans-serif';
+    pen.textBaseline = "middle";
+    pen.lineWidth = 1;
+
+    pen.textAlign = "right";
+    for (let mark = low; mark <= high + step / 2; mark += step) {
+      const line = Math.round(y(mark)) + 0.5;
+      pen.strokeStyle = Math.abs(mark) < 1e-9 && low < 0 ? "#4a4a4a" : "#262626";
+      pen.beginPath(); pen.moveTo(left, line); pen.lineTo(left + wide, line); pen.stroke();
+      pen.fillStyle = "#a0a0a0";
+      pen.fillText(Number(mark.toFixed(2)), left - 7, line);
+    }
+    pen.textAlign = "center";
+    const gap = niceStep(end, Math.max(2, wide / 90));
+    for (let mark = 0; mark <= end + 1e-6; mark += gap) pen.fillText(`${Number(mark.toFixed(1))} s`, Math.max(left + 8, Math.min(x(mark), left + wide - 6)), top + tall + 10);
+
+    const many = METRICS[metric].motors;
+    ORDER.slice(0, series.length).forEach((slot) => {
+      const index = many ? slot : 0;
+      const list = series[index];
+      pen.strokeStyle = many ? MOTOR_COLORS[index] : "#dcdcdc";
+      pen.globalAlpha = many && motor !== null && motor !== index ? 0.25 : 1;
+      pen.lineWidth = 1.5;
+      pen.beginPath();
+      const every = Math.max(1, Math.floor(list.length / wide));
+      for (let frame = 0; frame < list.length; frame += every) {
+        const spot = [x(flight.time[frame]), y(list[frame])];
+        if (frame) pen.lineTo(...spot); else pen.moveTo(...spot);
+      }
+      pen.stroke();
+      pen.globalAlpha = 1;
+    });
+
+    const taken = [];
+    [...events].sort((a, b) => Boolean(b.inScene) - Boolean(a.inScene)).forEach(({ time, text }) => {
+      const at = Math.round(x(time)) + 0.5;
+      pen.strokeStyle = "rgba(255, 158, 26, 0.65)";
+      pen.lineWidth = 1;
+      pen.beginPath(); pen.moveTo(at, top - 4); pen.lineTo(at, top + tall); pen.stroke();
+      const size = pen.measureText(text).width;
+      const middle = Math.min(left + wide - size / 2, Math.max(left + size / 2, at));
+      const span = [middle - size / 2 - 4, middle + size / 2 + 4];
+      if (taken.some(([from, to]) => span[0] < to && span[1] > from)) return;
+      taken.push(span);
+      pen.fillStyle = "#ffbe66";
+      pen.fillText(text, middle, 9);
+    });
+
+    const head = x(clock);
+    pen.strokeStyle = "#ffffff";
+    pen.lineWidth = 1.5;
+    pen.beginPath(); pen.moveTo(head, top - 6); pen.lineTo(head, top + tall); pen.stroke();
+    pen.fillStyle = "#ffffff";
+    pen.beginPath(); pen.moveTo(head - 5, top - 8); pen.lineTo(head + 5, top - 8); pen.lineTo(head, top - 1); pen.fill();
+
+    if (over !== null) {
+      const frame = frameAt(over);
+      const { unit } = METRICS[metric];
+      const texts = many
+        ? ORDER.map((index) => `${MOTOR_NAMES[index]} ${series[index][frame].toFixed(0)}%`)
+        : [`${series[0][frame].toFixed(1)}${unit === "°" ? "" : " "}${unit}`];
+      const lines = [`${over.toFixed(2)} s`, ...texts];
+      const box = Math.max(...lines.map((line) => pen.measureText(line).width)) + 14;
+      const at = x(over) + box + 12 > width ? x(over) - box - 8 : x(over) + 8;
+      const tallBox = lines.length * 14 + 6;
+      const from = Math.max(1, Math.min(top, height - tallBox - 1));
+      pen.fillStyle = "rgba(48, 48, 48, 0.96)";
+      pen.fillRect(at, from, box, tallBox);
+      pen.textAlign = "left";
+      lines.forEach((line, index) => {
+        pen.fillStyle = index === 0 ? "#b4b4b4" : many ? MOTOR_COLORS[ORDER[index - 1]] : "#ffffff";
+        pen.fillText(line, at + 7, from + 10 + index * 14);
+      });
+      pen.strokeStyle = "rgba(255, 255, 255, 0.35)";
+      pen.lineWidth = 1;
+      pen.beginPath(); pen.moveTo(x(over), top); pen.lineTo(x(over), top + tall); pen.stroke();
+    }
+  }
+
+  return {
+    update(next) {
+      state = next;
+      const end = next.flight.time[next.flight.time.length - 1];
+      canvas.setAttribute("aria-valuemax", end.toFixed(1));
+      canvas.setAttribute("aria-valuenow", next.clock.toFixed(2));
+      canvas.setAttribute("aria-valuetext", `${next.clock.toFixed(2)} seconds`);
+      draw();
+    },
+  };
+}

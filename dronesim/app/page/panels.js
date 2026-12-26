@@ -1,0 +1,283 @@
+import { MOTOR_NAMES } from "/drone.js";
+
+export const MOTOR_KEYS = ["front_right", "front_left", "back_left", "back_right"];
+const ON_SCREEN = [1, 0, 2, 3];
+const AXES = [["Side", "#e5483f"], ["Forward", "#6cc244"], ["Height", "#4488fa"]];
+const START = ["start_side", "start_forward", "height"];
+const WEARS = ON_SCREEN.map((motor) => `${MOTOR_KEYS[motor]}_wear`);
+
+const SHEETS = {
+  drone: [
+    ["Start", ["start", "lean_side", "lean_forward", "spin"]],
+    ["Motors that break", ["frame", "failure_time"]],
+    ["Look", ["accent", "size_drawn"]],
+    ["Body", ["mass", "size", "front", "air"]],
+    ["Motors and propellers", ["lift", "airflow", "delay"]],
+  ],
+  pilot: [
+    ["Flying", ["mode", "goal", "told", "notice", "duration"]],
+    ["Sensors and delay", ["control_delay", "sensor_error"]],
+  ],
+  wind: [["Wind", ["wind", "wind_way", "gustiness", "wind_seed"]], ["Sudden gust", ["sudden", "sudden_time"]]],
+  wear: [["Wear", ["wear_speed", "quits", "luck"]], ["Wear at the start", WEARS]],
+  route: [["Route", ["areas"]]],
+};
+
+const SHORT = {
+  lean_side: "Lean sideways", lean_forward: "Lean forward", spin: "Spin", size: "Size, corner to corner", front: "Weight at the front",
+  wind: "Speed, 10 m up", wind_way: "Blows toward", sudden: "Extra speed", sudden_time: "Starts at", gustiness: "Natural gusts",
+  wind_seed: "Gust pattern", wear_speed: "Wear speed", lift: "Strength, each", told: "After a break", notice: "Time to notice", goal: "Goal",
+  duration: "Flight length", failure_time: "Break time", ...Object.fromEntries(MOTOR_KEYS.map((key, motor) => [`${key}_wear`, MOTOR_NAMES[motor]])),
+};
+const HELP = {
+  lean_side: "Right is positive", lean_forward: "Forward is positive", spin: "Counterclockwise is positive", wind_way: "0° is forward, 90° is right",
+  wear_speed: "Counts until a motor fails", front: "50% is balanced", told: "Told: the recovery autopilot takes over",
+};
+const UNITS = { "hours per second": "h/s", "g of lift": "g", "m/s extra": "m/s", "× normal": "×", "× typical": "×" };
+
+export function make(tag, properties, ...children) {
+  const node = Object.assign(document.createElement(tag), properties);
+  node.append(...children);
+  return node;
+}
+
+function tidy(value, step) {
+  return Number((Math.round(value / step) * step).toFixed((String(step).split(".")[1] || "").length));
+}
+
+export function createPanels({ items, title, search, fields }, app) {
+  let settings = {};
+  let refreshers = [];
+  let shown = "";
+  let nextId = 0;
+  const closed = new Set();
+  const values = () => app.values;
+
+  function number({ low, high, step, unit = "", wraps, axis, name, get, set }) {
+    const input = make("input", { type: "number", min: low, max: high, step: "any", id: `field-${nextId++}` });
+    if (name) input.setAttribute("aria-label", name);
+    const box = make("div", { className: axis ? "number axis" : "number" }, input);
+    if (axis) box.style.setProperty("--axis", axis);
+    if (unit) box.append(make("span", { textContent: UNITS[unit] || unit }));
+    const keep = (value) => Math.min(high, Math.max(low, tidy(wraps ? ((value % 360) + 360) % 360 : value, step)));
+    let grab = null;
+    input.onpointerdown = (event) => {
+      if (event.button !== 0 || document.activeElement === input) return;
+      event.preventDefault();
+      grab = { x: event.clientX, from: get(), moved: false };
+      input.setPointerCapture(event.pointerId);
+    };
+    input.onpointermove = (event) => {
+      if (!grab) return;
+      const across = event.clientX - grab.x;
+      if (!grab.moved && Math.abs(across) < 3) return;
+      grab.moved = true;
+      set(keep(grab.from + (across / Math.max(120, box.clientWidth)) * (high - low) * (axis ? 0.35 : 1)), true);
+    };
+    input.onpointerup = () => {
+      const done = grab;
+      grab = null;
+      if (!done) return;
+      if (done.moved) app.settle();
+      else { input.focus(); input.select(); }
+    };
+    input.onpointercancel = () => { if (grab?.moved) app.settle(); grab = null; };
+    input.onchange = () => {
+      if (input.value === "") refresh();
+      else { set(keep(Number(input.value)), false); input.value = get(); }
+    };
+    input.onkeydown = (event) => {
+      if (event.key === "Enter") input.blur();
+      if (event.key === "Escape") { input.value = get(); input.blur(); event.stopPropagation(); }
+      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+        event.preventDefault();
+        set(keep(get() + (event.key === "ArrowUp" ? step : -step)), false);
+        input.value = get();
+      }
+    };
+    refreshers.push(() => {
+      if (document.activeElement !== input) input.value = get();
+      box.style.setProperty("--share", (get() - low) / (high - low));
+    });
+    return { box, input };
+  }
+
+  function row(label, control, { target, back, visible, help } = {}) {
+    const name = target ? make("label", { htmlFor: target.id, textContent: label }) : make("span", { className: "label", textContent: label });
+    if (help) name.title = help;
+    const undo = back ? make("button", { className: "back", textContent: "↺", title: `Back to ${back.text}`, onclick: back.run }) : make("span");
+    if (back) undo.setAttribute("aria-label", `${label}: back to ${back.text}`);
+    const node = make("div", { className: "row" }, name, control, undo);
+    refreshers.push(() => {
+      if (visible) node.hidden = !visible();
+      if (back) undo.style.visibility = back.needed() ? "visible" : "hidden";
+    });
+    return node;
+  }
+
+  function inUse(setting) {
+    const [key, needed] = setting.only_when;
+    const above = setting.only_above_zero;
+    return (!key || (values()[key] === needed && inUse(settings[key]))) &&
+      (!above.length || above.some((name) => values()[name] > 0 && inUse(settings[name])));
+  }
+
+  function setting(key, label = SHORT[key] || settings[key].label) {
+    const item = settings[key];
+    const back = { text: item.default + (item.unit ? ` ${item.unit}` : ""), needed: () => values()[key] !== item.default, run: () => app.set({ [key]: item.default }) };
+    const options = { back, visible: () => inUse(item), help: HELP[key] || item.label };
+    if (item.type === "slider") {
+      const { box, input } = number({ ...item, get: () => values()[key], set: (value, dragging) => app.set({ [key]: value }, dragging) });
+      return row(label, box, { ...options, target: input });
+    }
+    const buttons = item.options.map((option) => make("button", { textContent: option, onclick: () => app.set({ [key]: option }) }));
+    refreshers.push(() => buttons.forEach((button, index) => button.setAttribute("aria-pressed", item.options[index] === values()[key])));
+    const group = make("div", { className: "switch" }, ...buttons);
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", item.label);
+    return row(label, group, options);
+  }
+
+  function vector(label, limits, get, set, back) {
+    const cells = AXES.map(([name, color], axis) => number({
+      ...limits[axis], unit: "", axis: color, name: `${label} ${name.toLowerCase()}, meters`,
+      get: () => get()[axis], set: (value, dragging) => set(get().map((old, index) => (index === axis ? value : old)), dragging),
+    }).box);
+    cells.forEach((cell, axis) => { cell.title = `${AXES[axis][0]}, in meters`; });
+    return row(label, make("div", { className: "vector" }, ...cells), { back, help: "Side, forward and height, in meters" });
+  }
+
+  const special = {
+    start: () => vector("Location", START.map((key) => settings[key]), () => START.map((key) => values()[key]),
+      (spot, dragging) => app.set(Object.fromEntries(START.map((key, axis) => [key, spot[axis]])), dragging),
+      { text: "0, 0, 10", needed: () => START.some((key) => values()[key] !== settings[key].default), run: () => app.set(Object.fromEntries(START.map((key) => [key, settings[key].default]))) }),
+    frame: () => {
+      const spots = [["right", "top"], ["left", "top"], ["left", "bottom"], ["right", "bottom"]];
+      const buttons = ON_SCREEN.map((motor) => {
+        const button = make("button", { onclick: () => app.toggleMotor(motor) });
+        spots[motor].forEach((edge) => { button.style[edge] = 0; });
+        refreshers.push(() => {
+          const breaks = values()[`${MOTOR_KEYS[motor]}_state`] === "Breaks";
+          button.textContent = `${MOTOR_NAMES[motor]}${breaks ? " breaks" : ""}`;
+          button.setAttribute("aria-pressed", breaks);
+        });
+        return button;
+      });
+      const set = (state) => () => app.set(Object.fromEntries(MOTOR_KEYS.map((key) => [`${key}_state`, state])));
+      return make("div", {}, make("div", { className: "frame" }, ...buttons),
+        make("div", { className: "actions" }, make("button", { textContent: "Break all", onclick: set("Breaks") }), make("button", { textContent: "Repair all", onclick: set("Works") })));
+    },
+    accent: () => {
+      const swatches = Object.entries(app.accents).map(([name, color]) => {
+        const button = make("button", { title: name, onclick: () => app.setLook({ accent: name }) });
+        button.style.setProperty("--swatch", color);
+        button.setAttribute("aria-label", `${name} accents`);
+        refreshers.push(() => button.setAttribute("aria-pressed", app.look.accent === name));
+        return button;
+      });
+      return row("Accent color", make("div", { className: "swatches" }, ...swatches));
+    },
+    size_drawn: () => {
+      const { box, input } = number({ low: 1, high: 8, step: 0.5, unit: "× real size", get: () => app.look.size, set: (size) => app.setLook({ size }) });
+      return row("Drawn size", box, { target: input, help: "Only changes the picture, not the physics", back: { text: "3", needed: () => app.look.size !== 3, run: () => app.setLook({ size: 3 }) } });
+    },
+    areas: () => {
+      const route = values().route;
+      const text = values().mode === "Fixed power" ? "Fixed power ignores the route. Switch the pilot to Autopilot to fly it."
+        : route.length ? "The drone flies through the areas in order, then stays at the last one." : "No areas yet, so the drone holds its starting place.";
+      return make("div", {}, make("p", { className: "message", textContent: text }),
+        make("div", { className: "actions" }, make("button", { textContent: "Add areas", onclick: () => app.setTool("area"), disabled: route.length >= settings.route.most }),
+          make("button", { textContent: "Clear route", onclick: () => app.set({ route: [] }), disabled: !route.length })));
+    },
+  };
+
+  function motorSheet(motor) {
+    const key = MOTOR_KEYS[motor];
+    return [
+      ["Motor", [() => setting(`${key}_state`, "Status"), () => setting("failure_time"), () => setting(`${key}_wear`, "Wear at the start"), () => setting(key, "Fixed power")]],
+    ];
+  }
+
+  function areaSheet(index) {
+    const limits = settings.route.limits.map(([low, high]) => ({ low, high, step: 0.1 }));
+    const get = () => values().route[index] || [0, 0, 1, 1];
+    const change = (area, dragging) => app.set({ route: values().route.map((old, at) => (at === index ? area : old)) }, dragging);
+    return [["Area", [
+      () => vector("Location", limits, get, (spot, dragging) => change([...spot, get()[3]], dragging)),
+      () => {
+        const { box, input } = number({ ...limits[3], unit: "m", get: () => get()[3], set: (radius, dragging) => change([...get().slice(0, 3), radius], dragging) });
+        return row("Radius", box, { target: input, help: "The drone moves on once it is inside, within 1 m of the height" });
+      },
+      () => make("div", { className: "actions" },
+        make("button", { textContent: "Earlier", disabled: index === 0, onclick: () => app.reorderArea(index, index - 1) }),
+        make("button", { textContent: "Later", disabled: index >= values().route.length - 1, onclick: () => app.reorderArea(index, index + 1) }),
+        make("button", { textContent: "Delete area", title: "Delete", onclick: () => app.removeArea(index) })),
+    ]]];
+  }
+
+  function found(query) {
+    const words = query.toLowerCase().split(/\s+/);
+    const hits = Object.values(settings).filter((item) => item.type !== "areas" && words.every((word) => `${item.label} ${SHORT[item.key] || ""} ${item.group}`.toLowerCase().includes(word)));
+    const groups = new Map();
+    hits.forEach((item) => groups.set(item.group, [...(groups.get(item.group) || []), () => setting(item.key, item.label)]));
+    return [...groups];
+  }
+
+  function outline() {
+    const { kind, index } = app.selected;
+    const entry = (text, target, note = "", child = false) => {
+      const button = make("button", { className: child ? "item child" : "item", onclick: () => app.select(target) }, text);
+      if (note) button.append(make("small", { textContent: note }));
+      button.setAttribute("aria-pressed", kind === target.kind && index === target.index);
+      return button;
+    };
+    const now = values();
+    const state = (motor) => {
+      if (now[`${MOTOR_KEYS[motor]}_state`] === "Breaks") return `Breaks at ${now.failure_time} s`;
+      return now[`${MOTOR_KEYS[motor]}_wear`] ? `${now[`${MOTOR_KEYS[motor]}_wear`]}% worn` : "";
+    };
+    const focused = items.contains(document.activeElement);
+    items.replaceChildren(
+      entry("Drone", { kind: "drone" }),
+      ...ON_SCREEN.map((motor) => entry(`${MOTOR_NAMES[motor]} motor`, { kind: "motor", index: motor }, state(motor), true)),
+      entry("Pilot", { kind: "pilot" }, now.mode === "Fixed power" ? now.mode : now.told === "Told which motor" ? "Recovery autopilot" : "Autopilot"),
+      entry("Route", { kind: "route" }, now.route.length ? `${now.route.length} area${now.route.length > 1 ? "s" : ""}` : "Hold place"),
+      ...now.route.map((area, at) => entry(`Area ${at + 1}`, { kind: "area", index: at }, `${area[2]} m high`, true)),
+      entry("Wind", { kind: "wind" }, now.wind || now.sudden ? `${now.wind} m/s${now.sudden ? " and a gust" : ""}` : "Off"),
+      entry("Wear", { kind: "wear" }, now.wear_speed ? `${now.wear_speed} h/s` : "Off"),
+    );
+    if (focused) items.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+  }
+
+  function refresh() {
+    const { kind, index } = app.selected;
+    const query = search.value.trim();
+    const key = JSON.stringify([kind, index, query, ["area", "route"].includes(kind) && [values().route.length, values().mode]]);
+    outline();
+    if (key !== shown) {
+      shown = key;
+      refreshers = [];
+      const names = { drone: "Drone", pilot: "Pilot", route: "Route", wind: "Wind", wear: "Wear", motor: `${MOTOR_NAMES[index]} motor`, area: `Area ${index + 1}` };
+      title.textContent = query ? "Search results" : names[kind];
+      const sheet = query ? found(query) : kind === "motor" ? motorSheet(index) : kind === "area" ? areaSheet(index) : SHEETS[kind];
+      const sections = sheet.map(([name, rows]) => {
+        const section = make("details", { open: !closed.has(name) }, make("summary", { textContent: name }),
+          ...rows.map((entry) => (typeof entry === "function" ? entry() : special[entry] ? special[entry]() : setting(entry))));
+        section.ontoggle = () => (section.open ? closed.delete(name) : closed.add(name));
+        return section;
+      });
+      fields.replaceChildren(...(sections.length ? sections : [make("p", { className: "message", textContent: "No setting has that name. Try a word like wind, mass or delay." })]));
+      fields.scrollTop = 0;
+    }
+    refreshers.forEach((update) => update());
+  }
+
+  search.oninput = refresh;
+  search.onkeydown = (event) => { if (event.key === "Escape") { search.value = ""; refresh(); event.stopPropagation(); } };
+
+  return {
+    setup(list) { settings = Object.fromEntries(list.map((item) => [item.key, item])); },
+    refresh,
+    clearSearch() { search.value = ""; },
+  };
+}

@@ -5,6 +5,7 @@ import torch
 from dronesim.engine.quick_steps import for_batch
 from dronesim.engine.drone import GRAVITY
 from dronesim.engine.quick_drone import axes_of
+from dronesim.pilots.route import as_route
 
 SIDE_PULL, SIDE_BRAKE = 1.0, 1.8
 WIND_GUESS_RATE, WIND_GUESS_LIMIT = 3.0, 8.0
@@ -32,6 +33,7 @@ def landing_speed(height):
 
 
 def pid_autopilot(drone, target, dt=0.005, land=False):
+    route = as_route(target, land)
     mix = motor_mix(drone)
     inertia_x, inertia_y, inertia_z = drone.inertia
     pulls = (SIDE_PULL, SIDE_PULL, HEIGHT_PULL)
@@ -40,7 +42,7 @@ def pid_autopilot(drone, target, dt=0.005, land=False):
     tilt_memory = [0.0, 0.0]
     expected = [0.0, 0.0]
     speeds = [0.0] * 4
-    aim = list(target)
+    aim, descending = [0.0, 0.0, 0.0], False
     catch_up = 1 - math.exp(-dt / drone.motor_delay) if drone.motor_delay else 1.0
 
     def guess_wind(velocity, axes, motors):
@@ -56,13 +58,19 @@ def pid_autopilot(drone, target, dt=0.005, land=False):
             speeds[index] += catch_up * (math.sqrt(power) - speeds[index])
 
     def steer(time, state):
+        nonlocal descending
+        point = route.follow(time, state)
         if time == 0:
+            descending = False
             memory[:] = [0.0, 0.0, 0.0]
             expected[:] = state[3:5]
             tilt_memory[:] = [0.0, 0.0]
-            aim[2] = state[2] if land else target[2]
+        aim[:2] = point[:2]
+        if not descending:
+            descending = land and route.landing
+            aim[2] = state[2] if descending else point[2]
         sliding = aim[2] < WAIT_BELOW and math.hypot(state[3], state[4]) > WAIT_SPEED
-        climb = landing_speed(aim[2]) if land and not sliding else 0.0
+        climb = landing_speed(aim[2]) if descending and not sliding else 0.0
         aim[2] += climb * dt
         position, velocity, turning = state[0:3], state[3:6], state[10:13]
         axes = axes_of(*state[6:10])

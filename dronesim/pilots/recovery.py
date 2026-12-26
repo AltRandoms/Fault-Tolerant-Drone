@@ -9,6 +9,7 @@ from dronesim.engine.checks import delay_steps
 from dronesim.engine.quick_steps import for_batch, motor_target, step
 from dronesim.engine.drone import GRAVITY
 from dronesim.pilots.ordinary import landing_speed, pid_autopilot
+from dronesim.pilots.route import as_route
 from dronesim.engine.quick_drone import axes_of, make_motion, with_unit_attitude
 
 SPIN_STEP = 2.0
@@ -202,21 +203,22 @@ class Forecast:
 
 
 def recovery_autopilot(drone, target, failure, notice_delay=0.0, dt=0.005, land=False, control_delay=0.0):
-    ordinary = pid_autopilot(drone, target, dt, land and not failure.motors)
+    route = as_route(target, land)
+    ordinary = pid_autopilot(drone, route, dt, land and not failure.motors)
     if not failure.motors:
         return ordinary
     working, pair, way, spins, plan = plan_spin_up(drone, failure.motors, dt)
     shed = 1.0 if len(working) == 2 else 0.5
     memory = waited = 0.0
     side_memory = [0.0, 0.0]
-    aim, caught = None, False
+    aim, spot, caught = None, None, False
     forecast = Forecast(drone, failure, dt, control_delay)
 
     def steer(time, state):
-        nonlocal memory, waited, aim, caught
+        nonlocal memory, waited, aim, spot, caught
         if time == 0:
             memory = waited = 0.0
-            aim, caught = None, False
+            aim, spot, caught = None, None, False
             forecast.forget()
             side_memory[:] = [0.0, 0.0]
         if time < failure.time + notice_delay - 1e-9:
@@ -228,7 +230,12 @@ def recovery_autopilot(drone, target, failure, notice_delay=0.0, dt=0.005, land=
         axes = axes_of(*state[6:10])
         commands, gains = plan[min(bisect_left(spins, state[12] * way), len(spins) - 1)]
 
-        misses = (target[0] - x, target[1] - y)
+        point = route.follow(time, state)
+        if land and spot is None:
+            near = math.hypot(point[0] - x, point[1] - y) < SIDE_RANGE
+            spot = point if near else (x + vx, y + vy, z)
+        goal = spot or point
+        misses = (goal[0] - x, goal[1] - y)
         waited = waited + dt if math.hypot(vx, vy) < SIDE_SPEED else 0.0
         if math.hypot(*misses) < SIDE_RANGE and waited > SIDE_WAIT:
             for axis, miss in enumerate(misses):
@@ -244,7 +251,8 @@ def recovery_autopilot(drone, target, failure, notice_delay=0.0, dt=0.005, land=
         flat = math.hypot(ahead, across)
         lean = math.atan2(flat, above) / max(1e-9, flat)
 
-        aim = (z if land else target[2]) if aim is None else aim
+        if aim is None or not land:
+            aim = z if land else point[2]
         if land and not caught and state[12] * way > CAUGHT_SPIN * spins[-1] and vz > -CAUGHT_SPEED:
             aim, caught = z, True
         sinking = landing_speed(aim) if caught else 0.0

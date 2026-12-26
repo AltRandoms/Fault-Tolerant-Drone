@@ -1,12 +1,15 @@
+import itertools
 import json
 import math
+import re
 import threading
 import urllib.error
 import urllib.request
 
 import pytest
 
-from dronesim.app.server import LABS, make_server
+from dronesim.app.flight_lab import MOTORS
+from dronesim.app.server import LABS, PAGE, PAGES, make_server
 from dronesim.engine.landing import describe_landing
 from dronesim.engine.typical_drone import (
     GRAVITY,
@@ -19,6 +22,9 @@ from dronesim.engine.typical_drone import (
 )
 from dronesim.engine.wear import remaining_lift
 from dronesim.lessons import replay
+
+
+SCRIPTS = ("/app.js", "/drone.js", "/panels.js", "/renderer.js", "/timeline.js", "/viewport.js")
 
 
 @pytest.fixture(scope="module")
@@ -37,7 +43,7 @@ def post(address, body):
         return json.load(response)
 
 
-@pytest.mark.parametrize("path", ["/", "/style.css", "/app.js", "/drone.js", "/scene.js", "/labs"])
+@pytest.mark.parametrize("path", ["/", *SCRIPTS, "/style.css", "/labs"])
 def test_the_app_serves_its_pages(address, path):
     with urllib.request.urlopen(address + path) as response:
         assert response.status == 200
@@ -155,15 +161,15 @@ def test_the_power_note_ignores_motors_that_quit():
     assert "After the failure, it needs at least 70% power" in note
 
 
-@pytest.mark.parametrize("scripted, time", [("Front left", 3), ("Back left", 6)])
+@pytest.mark.parametrize("scripted, time", [("front_left", 3), ("back_left", 6)])
 def test_the_autopilot_is_told_about_whichever_motor_fails_first(scripted, time):
-    result = run_example("Wear out", told="Told which motor", failure=scripted, failure_time=time)
+    result = run_example("Wear out", told="Told which motor", failure_time=time, **{f"{scripted}_state": "Breaks"})
     assert result["failureTime"] < 3
     assert min(result["height"][: int(5.9 / 0.005)]) > 5
 
 
 def test_a_failure_after_landing_does_not_count():
-    result = run_example("Wear out", failure="Back left", failure_time=6)
+    result = run_example("Wear out", back_left_state="Breaks", failure_time=6)
     assert result["impactTime"] < 6
     assert result["failed"] == [1]
     assert "After the failure, it needs at least" in result["power_note"]
@@ -177,7 +183,7 @@ def test_a_worn_motor_is_shown_working_harder():
 
 def test_a_worn_motor_never_starts_already_broken():
     for seed in range(1, 11):
-        result = run("three_d", worn=100, wear_speed=1, luck=seed)
+        result = run("three_d", wear_speed=1, luck=seed, **{f"{motor}_wear": 100 for motor in MOTORS})
         assert 0 not in result["failedAt"]
 
 
@@ -188,12 +194,12 @@ def test_the_power_note_makes_sense_at_the_edges():
 
 
 def test_the_note_says_when_the_recovery_autopilot_cannot_help():
-    note = run("three_d", failure="Both left motors", told="Told which motor")["power_note"]
+    note = run("three_d", front_left_state="Breaks", back_left_state="Breaks", told="Told which motor")["power_note"]
     assert "can't handle" in note
 
 
 def test_wind_pushes_the_way_the_slider_says():
-    gust = {"target_side": 0, "target_forward": 0, "gustiness": 0, "wind": 8}
+    gust = {"gustiness": 0, "wind": 8}
     right, forward = run("three_d", wind_way=90, **gust), run("three_d", wind_way=0, **gust)
     assert max(right["side"]) > 0.3
     assert abs(right["forward"][-1]) < 0.05
@@ -211,12 +217,12 @@ def test_recovering_works_in_wind():
 
 
 def test_hovering_in_strong_wind_wears_motors_faster():
-    stay = {"target_side": 0, "target_forward": 0, "wear_speed": 5, "quits": "Off"}
+    stay = {"wear_speed": 5, "quits": "Off"}
     assert sum(run("three_d", wind=12, **stay)["wear"]) > sum(run("three_d", **stay)["wear"])
 
 
 def test_it_holds_its_place_in_the_wind_dji_rates_similar_drones_for():
-    result = run("three_d", target_side=0, target_forward=0, wind=12)
+    result = run("three_d", wind=12)
     assert result["outcome"] == "Still flying"
     assert max(map(math.hypot, result["side"], result["forward"])) < 6
 
@@ -244,13 +250,13 @@ def test_crashes_say_what_went_wrong():
 
 
 def test_the_app_says_when_a_drone_is_too_damaged():
-    stay = {"target_side": 0, "target_forward": 0, "told": "Told which motor"}
-    assert "too damaged" in run("three_d", failure="Two opposite", **stay)["power_note"]
-    assert "too damaged" not in run("three_d", failure="Front left", **stay)["power_note"]
+    stay = {"told": "Told which motor"}
+    assert "too damaged" in run("three_d", front_right_state="Breaks", back_left_state="Breaks", **stay)["power_note"]
+    assert "too damaged" not in run("three_d", front_left_state="Breaks", **stay)["power_note"]
 
 
 def test_wear_is_sent_over_time_so_the_propellers_can_show_it():
-    worn = run("three_d", worn=50)
+    worn = run("three_d", front_left_wear=50)
     assert len(worn["ages"]) == len(worn["time"])
     assert worn["ages"][-1] == pytest.approx(worn["wear"], abs=0.001)
     assert run("three_d")["ages"] is None
@@ -258,4 +264,67 @@ def test_wear_is_sent_over_time_so_the_propellers_can_show_it():
 
 def test_replays_include_the_drone_model():
     assert "droneModel" in replay.TEMPLATE.read_text(encoding="utf-8")
-    assert "const droneModel" in (replay.PAGE / "drone.js").read_text(encoding="utf-8")
+    assert "const droneModel" in (replay.VIEWER / "drone.js").read_text(encoding="utf-8")
+
+
+def test_every_script_the_page_needs_is_served():
+    for name, _ in PAGES.values():
+        for needed in re.findall(r'(?:from |src=|href=)"(/[^"]+)"', (PAGE / name).read_text(encoding="utf-8")):
+            assert needed in PAGES
+
+
+def test_the_drone_starts_where_it_is_put():
+    result = run("three_d", start_side=-7, start_forward=12, height=4)
+    assert [result[way][0] for way in ("side", "forward", "height")] == [-7, 12, 4]
+    assert [result[way][-1] for way in ("side", "forward", "height")] == pytest.approx([-7, 12, 4], abs=0.3)
+
+
+def test_the_drone_visits_every_area_in_order():
+    route = LABS["three_d"].presets["Fly a route"]["route"]
+    result = run_example("Fly a route")
+    assert None not in result["reached"]
+    assert result["reached"] == sorted(result["reached"])
+    for time, (side, forward, height, radius) in zip(result["reached"], route):
+        frame = result["time"].index(time)
+        assert math.hypot(result["side"][frame] - side, result["forward"][frame] - forward) < radius + 0.1
+        assert abs(result["height"][frame] - height) < 1.1
+
+
+def test_it_finishes_a_route_after_losing_a_motor():
+    result = run_example("Recover on a route")
+    assert result["failed"] == [1]
+    assert None not in result["reached"]
+    assert result["outcome"] == "Still flying"
+
+
+def test_it_lands_in_the_last_area():
+    result = run("three_d", route=[[6, 0, 8, 1], [6, 9, 8, 1]], goal="Land", duration=30)
+    assert result["outcome"] == "Controlled landing"
+    assert [result["side"][-1], result["forward"][-1]] == pytest.approx([6, 9], abs=1)
+
+
+@pytest.mark.parametrize("broken", [group for size in range(5) for group in itertools.combinations(range(4), size)])
+def test_any_group_of_motors_can_break(broken):
+    states = {f"{MOTORS[motor]}_state": "Breaks" for motor in broken}
+    for told in ("Not told", "Told which motor"):
+        result = run("three_d", told=told, duration=5, **states)
+        assert result["failed"] == list(broken)
+        assert all(power == 0 for motor in broken for power in result["power"][-1][motor : motor + 1])
+
+
+@pytest.mark.parametrize("route", ["here", [[1, 2, 3]], [[1, 2, "x", 1]], [[0, 0, float("nan"), 1]], [[0, 0, 5, 1]] * 13])
+def test_impossible_routes_are_refused(route):
+    with pytest.raises(ValueError):
+        run("three_d", route=route)
+
+
+def test_areas_outside_the_arena_are_pulled_back_in():
+    settings = {item.key: item for item in LABS["three_d"].settings}
+    assert settings["route"].clean([[99, -99, 0, 50]]) == [[20, -20, 1, 6]]
+
+
+def test_long_flights_are_thinned_out():
+    result = run("three_d", duration=60)
+    assert result["time"][-1] == pytest.approx(60, abs=0.02)
+    assert len(result["time"]) <= 4001
+    assert {len(result[key]) for key in ("height", "power", "effort", "axes", "wind")} == {len(result["time"])}

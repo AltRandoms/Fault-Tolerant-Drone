@@ -3,7 +3,7 @@ import webbrowser
 from pathlib import Path
 
 TEMPLATE = Path(__file__).with_name("replay.html")
-PAGE = Path(__file__).parents[1] / "app" / "page"
+VIEWER = Path(__file__).with_name("viewer")
 
 
 def rounded(values):
@@ -29,7 +29,7 @@ def save_replay(flight, names, title, path):
     data = json.dumps(replay).replace("<", "\\u003c")
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    drawing = "\n".join((PAGE / name).read_text(encoding="utf-8") for name in ("drone.js", "scene.js"))
+    drawing = "\n".join((VIEWER / name).read_text(encoding="utf-8") for name in ("drone.js", "scene.js"))
     page = TEMPLATE.read_text(encoding="utf-8").replace("__SCENE__", drawing)
     path.write_text(page.replace("__REPLAY__", data), encoding="utf-8")
     return path
