@@ -44,11 +44,11 @@ export function createModel(renderer) {
       const speed = Math.sqrt(Math.max(0, drone.power[motor]));
       if (speed < 0.05) return;
       const high = add(middle, turn(drone.axes, [x, y, BLADE_HEIGHT]), scale);
-      renderer.draw(disc, place(drone.axes, high, scale * BLADE_REACH), { color: [0.88, 0.87, 0.83, 0.03 + 0.10 * speed], side: "both" });
+      renderer.draw(disc, place(drone.axes, high, scale * BLADE_REACH), { color: [0.86, 0.92, 1, 0.04 + 0.13 * speed], side: "both" });
     });
   }
 
   return { parts, blur, blade };
 }
 
-export const paintsFor = (accent) => [[0.84, 0.83, 0.80], accent, [0.135, 0.132, 0.125], [0.045, 0.044, 0.042], [0.52, 0.51, 0.49]];
+export const paintsFor = (accent) => [[0.93, 0.935, 0.94], accent, [0.13, 0.135, 0.145], [0.035, 0.045, 0.06], [0.56, 0.57, 0.59]];

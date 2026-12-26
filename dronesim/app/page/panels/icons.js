@@ -1,16 +1,17 @@
 const icon = (d, fill) => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="${fill}" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const line = (d) => icon(d, "none");
+const outline = (d) => icon(d, "none").replace('stroke-width="1.75"', 'stroke-width="1.3"');
 const solid = (d) => icon(d, "currentColor");
 
 export const ICONS = {
-  drone: line('<path d="M10 10 7 7"/><path d="m10 14-3 3"/><path d="m14 10 3-3"/><path d="m14 14 3 3"/><path d="M14.205 4.139a4 4 0 1 1 5.439 5.863"/><path d="M19.637 14a4 4 0 1 1-5.432 5.868"/><path d="M4.367 10a4 4 0 1 1 5.438-5.862"/><path d="M9.795 19.862a4 4 0 1 1-5.429-5.873"/><rect x="10" y="8" width="4" height="8" rx="1"/>'),
-  motors: line('<path d="M10.827 16.379a6.082 6.082 0 0 1-8.618-7.002l5.412 1.45a6.082 6.082 0 0 1 7.002-8.618l-1.45 5.412a6.082 6.082 0 0 1 8.618 7.002l-5.412-1.45a6.082 6.082 0 0 1-7.002 8.618z"/><path d="M12 12v.01"/>'),
-  pilot: line('<path d="M3 11h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zm0 0a9 9 0 1 1 18 0m0 0v5a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2z"/><path d="M21 16v2a4 4 0 0 1-4 4h-5"/>'),
-  route: line('<path d="M9 5h8.5a1 1 0 0 1 0 7h-11a1 1 0 0 0 0 7H15"/><circle cx="18" cy="19" r="3"/><circle cx="6" cy="5" r="3"/>'),
-  area: line('<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>'),
-  wind: line('<path d="M12.8 19.6A2 2 0 1 0 14 16H2"/><path d="M17.5 8a2.5 2.5 0 1 1 2 4H2"/><path d="M9.8 4.4A2 2 0 1 1 11 8H2"/>'),
-  wear: line('<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>'),
-  look: line('<path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"/><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/>'),
+  drone: outline('<path class="face" d="m12 8.7 4.3 2.1-4.3 2.1-4.3-2.1z"/><path d="m7.7 10.8 4.3 2.1 4.3-2.1v2.4L12 15.3l-4.3-2.1zM12 12.9v2.4M8.6 10.4 6 8.2M15.4 10.4 18 8.2M8.6 13.7 6 16M15.4 13.7 18 16"/><ellipse cx="5.4" cy="7" rx="3.7" ry="1.7"/><ellipse cx="18.6" cy="7" rx="3.7" ry="1.7"/><ellipse cx="5.4" cy="17.2" rx="3.7" ry="1.7"/><ellipse cx="18.6" cy="17.2" rx="3.7" ry="1.7"/>'),
+  motors: outline('<ellipse class="face" cx="12" cy="12" rx="5" ry="2.2"/><path d="M7 12v6.3c0 1.2 2.2 2.2 5 2.2s5-1 5-2.2V12M12 12V6.5"/><path d="M12 6.5C9 3.6 4.5 3.4 2.5 5.2c2.2 1.8 6.5 2.3 9.5 1.3M12 6.5c3 2.9 7.5 3.1 9.5 1.3-2.2-1.8-6.5-2.3-9.5-1.3"/>'),
+  pilot: outline('<path class="face" d="m12 11.5 8.5 3.7L12 19l-8.5-3.8z"/><path d="M3.5 15.2v2.3L12 21.3l8.5-3.8v-2.3M12 19v2.3M12 15.2V8.6"/><circle cx="12" cy="5.6" r="3"/>'),
+  route: outline('<ellipse class="face" cx="6.5" cy="18.5" rx="4" ry="2"/><ellipse class="face" cx="17.5" cy="5.5" rx="4" ry="2"/><path d="M6.5 18.5c0-7 11-5 11-13"/>'),
+  area: outline('<ellipse class="face" cx="12" cy="6.5" rx="8.5" ry="3.5"/><path d="M12 6.5v12.3"/><ellipse cx="12" cy="18.8" rx="4.5" ry="1.9"/>'),
+  wind: outline('<path d="M4 3v18M4 5.2l3.3-1M4 11.8l3.3 1"/><ellipse class="face" cx="7.3" cy="8.5" rx="1.7" ry="4.3"/><path d="M7.3 4.2 20 7.5M7.3 12.8 20 12M12 5.4c1 1.6 1 5.5 0 7.1"/><ellipse cx="20" cy="9.75" rx="1" ry="2.25"/>'),
+  wear: outline('<ellipse class="face" cx="12" cy="5" rx="6.5" ry="2.2"/><path d="M5.5 5c0 4.2 5.5 4.8 5.5 7s-5.5 2.8-5.5 7M18.5 5c0 4.2-5.5 4.8-5.5 7s5.5 2.8 5.5 7"/><path d="M5.5 19c0 1.2 2.9 2.2 6.5 2.2s6.5-1 6.5-2.2"/><path d="M9 18.2 12 16l3 2.2"/>'),
+  look: outline('<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12c0 1.9 3.8 3.4 8.5 3.4s8.5-1.5 8.5-3.4"/><path class="face" d="M12 3.5c-2.3 0-4.1 3.8-4.1 8.5s1.8 8.5 4.1 8.5C7.3 20.5 3.5 16.7 3.5 12S7.3 3.5 12 3.5z"/>'),
   select: line('<path d="M13.97 15.76a3 3 0 0 1 1.8-1.8l5.71-2.08a1 1 0 0 0-.1-1.8l-17-7a1 1 0 0 0-1.3 1.3l7 17a1 1 0 0 0 1.86-.04z"/>'),
   play: solid('<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/>'),
   pause: solid('<rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/>'),
