@@ -1,34 +1,35 @@
-const line = (d) => `<svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
-const solid = (d) => `<svg viewBox="0 0 20 20" aria-hidden="true" fill="currentColor">${d}</svg>`;
+const icon = (d, fill) => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="${fill}" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const line = (d) => icon(d, "none");
+const solid = (d) => icon(d, "currentColor");
 
 export const ICONS = {
-  drone: line('<circle cx="4.5" cy="4.5" r="2.5"/><circle cx="15.5" cy="4.5" r="2.5"/><circle cx="4.5" cy="15.5" r="2.5"/><circle cx="15.5" cy="15.5" r="2.5"/><path d="m6.3 6.3 1.7 1.7m5.7-1.7L12 8m-5.7 5.7L8 12m5.7 1.7L12 12"/><rect x="7.7" y="6.8" width="4.6" height="6.4" rx="2"/>'),
-  motors: line('<circle cx="10" cy="10" r="1.7"/><path d="M10 8.3C8.3 6 8.6 3.3 10.6 2.5c1.7 1.7 1.3 4-.6 5.8M11.5 10.9c2.8-.4 4.9 1.3 4.7 3.5-2.3.6-4.1-.9-4.7-3.5M8.5 10.9c-1 2.6-3.6 3.6-5.3 2.2.6-2.3 2.8-3.1 5.3-2.2"/>'),
-  pilot: line('<path d="M3 13.5V10a7 7 0 0 1 14 0v3.5"/><rect x="2.5" y="11" width="3.5" height="5" rx="1.3"/><rect x="14" y="11" width="3.5" height="5" rx="1.3"/><path d="M15.7 16c0 1.3-1.5 2-3.7 2"/>'),
-  route: line('<circle cx="4.5" cy="15.5" r="2"/><circle cx="15.5" cy="4.5" r="2"/><path d="M6.5 15.5h6a2.75 2.75 0 0 0 0-5.5h-5a2.75 2.75 0 0 1 0-5.5h6"/>'),
-  area: line('<ellipse cx="10" cy="7" rx="7" ry="3.2"/><path d="M10 7v10M7.5 17h5"/>'),
-  wind: line('<path d="M2.5 7.5h8.3a2.3 2.3 0 1 0-2.2-3M2.5 11h12a2.4 2.4 0 1 1-2.3 3.1M2.5 14.5h5.7"/>'),
-  wear: line('<path d="M3.7 15.5a8 8 0 1 1 12.6 0"/><path d="m10 11 3.3-4"/><circle cx="10" cy="11" r="1.2"/>'),
-  look: line('<path d="M10 2.5a7.5 7.5 0 1 0 0 15c1.5 0 1.9-1 1.5-2-.6-1.5.3-2.5 1.8-2.5h1.7a2.5 2.5 0 0 0 2.5-2.5c0-4.5-3.3-8-7.5-8"/><path d="M6.5 9.5h.01M9 6h.01M13 6.7h.01"/>'),
-  select: solid('<path d="M4.5 2.8 16 10l-5.2 1.2-2.4 5z"/>'),
-  play: solid('<path d="M6 3.7v12.6L16.5 10z"/>'),
-  pause: solid('<path d="M5 4h3.5v12H5zM11.5 4H15v12h-3.5z"/>'),
-  stop: solid('<rect x="5" y="5" width="10" height="10" rx="1"/>'),
-  follow: line('<circle cx="10" cy="10" r="5"/><path d="M10 2.5v3M10 14.5v3M2.5 10h3M14.5 10h3"/>'),
-  overview: line('<path d="M12 3h5v5M17 3l-5.5 5.5M8 17H3v-5M3 17l5.5-5.5"/>'),
-  undo: line('<path d="M7 4 3.5 7.5 7 11"/><path d="M4 7.5h7.5a4.5 4.5 0 0 1 0 9H8"/>'),
-  redo: line('<path d="M13 4l3.5 3.5L13 11"/><path d="M16 7.5H8.5a4.5 4.5 0 0 0 0 9H12"/>'),
-  back: line('<path d="M4 4v4h4"/><path d="M4.5 8A6.5 6.5 0 1 1 4 12"/>'),
-  panel: line('<rect x="2.5" y="3.5" width="15" height="13" rx="1.5"/><path d="M12 3.5v13"/>'),
-  down: line('<path d="m5 7.5 5 5 5-5"/>'),
-  minimize: line('<path d="M5 10h10"/>'),
-  choose: line('<path d="M3 5.5h8M15.5 5.5H17M3 14.5h1.5M9 14.5h8"/><circle cx="13" cy="5.5" r="2"/><circle cx="6.7" cy="14.5" r="2"/>'),
-  menu: line('<path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13"/>'),
-  lock: line('<rect x="4.5" y="9" width="11" height="8" rx="1.7"/><path d="M7 9V6.5a3 3 0 0 1 6 0V9"/>'),
-  data: line('<path d="M2.5 10.5H6l2.2-6 3.6 11 2.2-5h3.5"/>'),
+  drone: line('<path d="M10 10 7 7"/><path d="m10 14-3 3"/><path d="m14 10 3-3"/><path d="m14 14 3 3"/><path d="M14.205 4.139a4 4 0 1 1 5.439 5.863"/><path d="M19.637 14a4 4 0 1 1-5.432 5.868"/><path d="M4.367 10a4 4 0 1 1 5.438-5.862"/><path d="M9.795 19.862a4 4 0 1 1-5.429-5.873"/><rect x="10" y="8" width="4" height="8" rx="1"/>'),
+  motors: line('<path d="M10.827 16.379a6.082 6.082 0 0 1-8.618-7.002l5.412 1.45a6.082 6.082 0 0 1 7.002-8.618l-1.45 5.412a6.082 6.082 0 0 1 8.618 7.002l-5.412-1.45a6.082 6.082 0 0 1-7.002 8.618z"/><path d="M12 12v.01"/>'),
+  pilot: line('<path d="M3 11h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zm0 0a9 9 0 1 1 18 0m0 0v5a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2z"/><path d="M21 16v2a4 4 0 0 1-4 4h-5"/>'),
+  route: line('<path d="M9 5h8.5a1 1 0 0 1 0 7h-11a1 1 0 0 0 0 7H15"/><circle cx="18" cy="19" r="3"/><circle cx="6" cy="5" r="3"/>'),
+  area: line('<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>'),
+  wind: line('<path d="M12.8 19.6A2 2 0 1 0 14 16H2"/><path d="M17.5 8a2.5 2.5 0 1 1 2 4H2"/><path d="M9.8 4.4A2 2 0 1 1 11 8H2"/>'),
+  wear: line('<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>'),
+  look: line('<path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"/><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/>'),
+  select: line('<path d="M13.97 15.76a3 3 0 0 1 1.8-1.8l5.71-2.08a1 1 0 0 0-.1-1.8l-17-7a1 1 0 0 0-1.3 1.3l7 17a1 1 0 0 0 1.86-.04z"/>'),
+  play: solid('<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/>'),
+  pause: solid('<rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/>'),
+  stop: solid('<rect width="18" height="18" x="3" y="3" rx="2"/>'),
+  follow: line('<line x1="2" x2="5" y1="12" y2="12"/><line x1="19" x2="22" y1="12" y2="12"/><line x1="12" x2="12" y1="2" y2="5"/><line x1="12" x2="12" y1="19" y2="22"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/>'),
+  overview: line('<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>'),
+  undo: line('<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11"/>'),
+  redo: line('<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5 5.5 5.5 0 0 0 9.5 20H13"/>'),
+  back: line('<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>'),
+  panel: line('<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>'),
+  down: line('<path d="m6 9 6 6 6-6"/>'),
+  minimize: line('<path d="M5 12h14"/>'),
+  choose: line('<path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/>'),
+  menu: line('<path d="M4 5h16"/><path d="M4 12h16"/><path d="M4 19h16"/>'),
+  lock: line('<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>'),
+  data: line('<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>'),
 };
 
-const picture = (d) => `<svg viewBox="0 0 60 38" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const picture = (d) => `<svg viewBox="0 0 60 38" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const above = (x, y, turn, lost) => `<g transform="translate(${x} ${y}) rotate(${turn})"><path d="M-6-6 6 6M6-6-6 6"/>${[[-7, -7], [7, -7], [-7, 7], [7, 7]].map(([a, b], at) => `<circle cx="${a}" cy="${b}" r="3.6" ${at === 1 && lost ? lost : ""}/>`).join("")}<path d="M0-8 3.2-1.5V4.5H-3.2V-1.5z" fill="currentColor"/></g>`;
 const beside = (y) => `<g transform="translate(30 ${y})"><path d="M-10 0H10M-10-4v4M10-4v4M-15-4h10M5-4h10"/><rect x="-4" y="-2.5" width="8" height="5" rx="2" fill="currentColor"/></g>`;
 const faint = (d) => `<path class="faint" d="${d}"/>`;

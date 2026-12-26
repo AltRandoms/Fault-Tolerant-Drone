@@ -1,13 +1,14 @@
 import { MOTOR_NAMES, MOTOR_PLACES } from "/scene/drone.js";
+import { rgb } from "/panels/theme.js";
 import { createModel, paintsFor } from "/scene/model.js";
 import { createRenderer, multiply, stretch } from "/scene/renderer.js";
 
 const LEVEL = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 const EYE = [0, -0.34, 1.15];
 const REACH = 0.32;
-const BACKDROP = [0.082, 0.098, 0.125];
-const BREAKS = [1, 0.45, 0.33];
-const HOVER = [0.35, 0.67, 1];
+const BACKDROP = rgb("field");
+const BREAKS = rgb("red");
+const HOVER = rgb("blue");
 
 function ringMesh(renderer, inner) {
   const numbers = [];

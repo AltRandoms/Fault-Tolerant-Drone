@@ -12,7 +12,7 @@ from dronesim.app import sandbox, settings
 
 PORT = 8420
 PAGE = Path(__file__).parent / "page"
-KINDS = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
+KINDS = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".woff2": "font/woff2"}
 PAGES = {f"/{file.relative_to(PAGE).as_posix()}": file for file in PAGE.rglob("*") if file.suffix in KINDS}
 PAGES["/"] = PAGES.pop("/index.html")
 

@@ -1,13 +1,16 @@
 import { BLADE_HEIGHT, FEET, MOTOR_NAMES, MOTOR_PLACES } from "/scene/drone.js";
-import { grown } from "/panels/layout.js";
+import { faded, rgb, tone, type } from "/panels/theme.js";
 import { add, createModel, paintsFor, spun, turn } from "/scene/model.js";
 import { createRenderer, flatten, hexColor, multiply, place, stretch } from "/scene/renderer.js";
 
 const VIEW_ANGLE = (42 * Math.PI) / 180;
 const LEVEL = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-const AXIS_COLORS = [[0.93, 0.27, 0.25], [0.42, 0.78, 0.25], [0.27, 0.53, 0.98]];
-const AREA = [0.96, 0.72, 0.1];
-const PICKED = [1, 0.62, 0.1];
+const AXES = ["axis-x", "axis-y", "axis-z"];
+const AXIS_COLORS = AXES.map(rgb);
+const AREA = rgb("amber");
+const REACHED = rgb("green");
+const PICKED = rgb("blue");
+const COMPASS = { size: 24, inset: 46, smallest: 420 };
 const GLIDE = 200;
 const EDGE = 20;
 const GRAVITY = 9.81;
@@ -336,7 +339,7 @@ export function createViewport(canvas, labels, actions) {
     shown.forEach(({ area: [side, forward, height, radius], index }) => {
       const picked = index === -1 || (scene.selected.kind === "area" && scene.selected.index === index);
       const passed = scene.reached[index];
-      const color = picked ? PICKED : AREA;
+      const color = picked ? PICKED : passed ? REACHED : AREA;
       const alpha = passed ? 0.03 : 0.08;
       const middle = [side, forward, height];
       renderer.draw(disc, stretch(radius, radius, 1, middle), { color: [...color, alpha], side: "both" });
@@ -409,7 +412,7 @@ export function createViewport(canvas, labels, actions) {
     renderer.depth(true);
     const size = gizmoSize(spot);
     const active = grab?.mode === "move" ? grab.axis : hover?.kind === "axis" ? hover.axis : null;
-    arrows.forEach((arrow, axis) => renderer.draw(arrow, stretch(size, size, size, spot), { color: [...(axis === active ? [1, 0.85, 0.2] : AXIS_COLORS[axis]), 1], side: "both" }));
+    arrows.forEach((arrow, axis) => renderer.draw(arrow, stretch(size, size, size, spot), { color: [...(axis === active ? rgb("ink") : AXIS_COLORS[axis]), 1], side: "both" }));
   }
 
   function drawLabels() {
@@ -419,38 +422,46 @@ export function createViewport(canvas, labels, actions) {
     if (labels.width !== wide || labels.height !== tall) Object.assign(labels, { width: wide, height: tall });
     pen.setTransform(ratio, 0, 0, ratio, 0, 0);
     pen.clearRect(0, 0, width, height);
-    pen.font = `600 ${12 * grown()}px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`;
+    pen.font = type(500);
     pen.textAlign = "center";
     pen.textBaseline = "middle";
     const write = (text, at, color, dy = 0) => {
       if (!at) return;
       pen.lineWidth = 3;
-      pen.strokeStyle = "rgba(20, 20, 20, 0.85)";
+      pen.strokeStyle = faded("field", 0.85);
       pen.strokeText(text, at[0], at[1] + dy);
       pen.fillStyle = color;
       pen.fillText(text, at[0], at[1] + dy);
     };
-    scene.areas.forEach(([side, forward, level], index) => {
+    scene.areas.forEach(([side, forward, level, radius], index) => {
       const picked = scene.selected.kind === "area" && scene.selected.index === index;
-      pen.font = `600 ${14 * grown()}px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`;
-      write(String(index + 1), onScreen([side, forward, level]), picked ? "#ffb52e" : "#f5b81a", picked ? 16 : 0);
+      const toward = unit([lens.eye[0] - side, lens.eye[1] - forward, 0]);
+      const spot = onScreen(add([side, forward, level], toward, radius))?.slice(0, 2);
+      if (!spot) return;
+      pen.fillStyle = tone(picked ? "blue" : scene.reached[index] ? "green" : "amber");
+      pen.beginPath();
+      pen.arc(...spot, 9, 0, Math.PI * 2);
+      pen.fill();
+      pen.font = type(500, "data");
+      pen.fillStyle = tone("on-blue");
+      pen.fillText(String(index + 1), spot[0], spot[1] + 0.5);
     });
-    pen.font = `600 ${12 * grown()}px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`;
-    if (ghost) write(`${ghost[2].toFixed(1)} m high, ${ghost[3].toFixed(1)} m radius`, onScreen(ghost), "#ffb52e", -16);
+    pen.font = type(500);
+    if (ghost) write(`${ghost[2].toFixed(1)} m high, ${ghost[3].toFixed(1)} m radius`, onScreen(ghost), tone("blue-light"), -16);
     scene.events.forEach(({ text, spot }) => {
       const at = onScreen(spot);
       if (!at) return;
-      pen.fillStyle = "#ffffff";
+      pen.fillStyle = tone("ink");
       pen.beginPath();
       pen.arc(at[0], at[1], 3.5, 0, Math.PI * 2);
       pen.fill();
-      write(text, at, "#ffffff", -14);
+      write(text, at, tone("ink"), -14);
     });
     const overMotor = (motor) => onScreen(add(posed(scene.drone), turn(scene.drone.axes, [...MOTOR_PLACES[motor], 0.09]), scene.look.size));
     scene.planned.forEach(({ motor }) => {
       const at = overMotor(motor);
       if (!at) return;
-      pen.strokeStyle = "#ff6b57";
+      pen.strokeStyle = tone("red");
       pen.lineWidth = 2;
       pen.beginPath();
       pen.arc(at[0], at[1], Math.max(4, Math.min(16, at[2] * 0.02 * scene.look.size)), 0, Math.PI * 2);
@@ -459,17 +470,41 @@ export function createViewport(canvas, labels, actions) {
     if (scene.planned.length) {
       const tops = scene.planned.map(({ motor }) => overMotor(motor)).filter(Boolean);
       const text = scene.planned.length === 1 ? scene.planned[0].text : `${scene.planned.length} motors break`;
-      if (tops.length) write(text, [tops.reduce((sum, at) => sum + at[0], 0) / tops.length, Math.min(...tops.map((at) => at[1]))], "#ff9c87", -30);
+      if (tops.length) write(text, [tops.reduce((sum, at) => sum + at[0], 0) / tops.length, Math.min(...tops.map((at) => at[1]))], tone("red"), -30);
     }
     const motor = scene.selected.kind === "motor" ? scene.selected.index : hover?.kind === "motor" ? hover.index : null;
     if (motor !== null) {
       const { drone } = scene;
-      write(MOTOR_NAMES[motor], onScreen(add(posed(drone), turn(drone.axes, [...MOTOR_PLACES[motor], 0.09]), scene.look.size)), "#ffffff", -8);
+      write(MOTOR_NAMES[motor], onScreen(add(posed(drone), turn(drone.axes, [...MOTOR_PLACES[motor], 0.09]), scene.look.size)), tone("ink"), -8);
     }
+    pen.font = type(400, "data");
+    const near = lens.eye[0] < 0 ? -EDGE : EDGE;
+    const front = lens.eye[1] < 0 ? -EDGE : EDGE;
     [-20, -10, 0, 10, 20].forEach((mark) => {
-      const at = onScreen([mark, -EDGE, 0]);
-      if (at && at[2] > 9) { pen.font = `${12 * grown()}px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`; write(`${mark} m`, at, "#8fa9c4", 14); }
+      [[mark, front, 0], [near, mark, 0]].forEach((spot, along) => {
+        if (along && mark === front) return;
+        const at = onScreen(spot);
+        if (at && at[2] > 9) write(`${mark} m`, at, tone("quiet"), 14);
+      });
     });
+    drawCompass();
+  }
+
+  function drawCompass() {
+    const [wide, high] = lens.center.map((value) => value * 2);
+    if (wide < COMPASS.smallest) return;
+    const [x, y] = [COMPASS.inset, high - COMPASS.inset];
+    LEVEL.map((way, axis) => ({ axis, depth: dot(way, lens.ahead), tip: [x + dot(way, lens.right) * COMPASS.size, y - dot(way, lens.up) * COMPASS.size] }))
+      .sort((a, b) => b.depth - a.depth)
+      .forEach(({ axis, tip }) => {
+        pen.strokeStyle = pen.fillStyle = tone(AXES[axis]);
+        pen.lineWidth = 2;
+        pen.beginPath(); pen.moveTo(x, y); pen.lineTo(...tip); pen.stroke();
+        pen.beginPath(); pen.arc(...tip, 7.5, 0, Math.PI * 2); pen.fill();
+        pen.fillStyle = tone("on-blue");
+        pen.font = type(500, "data");
+        pen.fillText("XYZ"[axis], tip[0], tip[1] + 0.5);
+      });
   }
 
   function draw() {

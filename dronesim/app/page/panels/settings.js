@@ -4,18 +4,18 @@ import { createPicker } from "/panels/motors.js";
 
 export const MOTOR_KEYS = ["front_right", "front_left", "back_left", "back_right"];
 const ON_SCREEN = [1, 0, 2, 3];
-const AXES = [["Side", "#e5483f"], ["Forward", "#6cc244"], ["Height", "#4488fa"]];
+const AXES = [["Side", "var(--axis-x)"], ["Forward", "var(--axis-y)"], ["Height", "var(--axis-z)"]];
 const START = ["start_side", "start_forward", "height"];
 const WEARS = ON_SCREEN.map((motor) => `${MOTOR_KEYS[motor]}_wear`);
 
 export const GROUPS = {
-  drone: { name: "Drone", icon: "drone", tone: "#62adff" },
-  motors: { name: "Motors", icon: "motors", tone: "#ff9f50" },
-  pilot: { name: "Pilot", icon: "pilot", tone: "#b89bff" },
-  route: { name: "Route", icon: "route", tone: "#f5c02e" },
-  wind: { name: "Wind", icon: "wind", tone: "#4fd1e0" },
-  wear: { name: "Wear", icon: "wear", tone: "#a3d65c" },
-  look: { name: "Look", icon: "look", tone: "#f28fd2" },
+  drone: { name: "Drone", icon: "drone", tone: "var(--tone-drone)" },
+  motors: { name: "Motors", icon: "motors", tone: "var(--tone-motors)" },
+  pilot: { name: "Pilot", icon: "pilot", tone: "var(--tone-pilot)" },
+  route: { name: "Route", icon: "route", tone: "var(--tone-route)" },
+  wind: { name: "Wind", icon: "wind", tone: "var(--tone-wind)" },
+  wear: { name: "Wear", icon: "wear", tone: "var(--tone-wear)" },
+  look: { name: "Look", icon: "look", tone: "var(--tone-look)" },
 };
 export const groupOf = (kind) => ({ motor: "motors", area: "route" })[kind] || kind;
 

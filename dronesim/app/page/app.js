@@ -5,6 +5,7 @@ import { calm, createLayout, recall, remember, startTooltips } from "/panels/lay
 import { createMenu } from "/panels/menu.js";
 import { MOTOR_KEYS, createPanels, groupOf, make } from "/panels/settings.js";
 import { hexColor } from "/scene/renderer.js";
+import { fontsReady } from "/panels/theme.js";
 import { METRICS, createTimeline } from "/panels/timeline.js";
 import { createViewport } from "/scene/viewport.js";
 
@@ -594,6 +595,7 @@ async function open() {
     onChange: arrange,
   });
   layout.apply(false);
+  fontsReady.then(() => { layout.apply(false); show(); });
   showScenario();
   panels.refresh();
   run();

@@ -1,7 +1,6 @@
 import { MOTOR_NAMES } from "/scene/drone.js";
-import { grown } from "/panels/layout.js";
+import { faded, motorTone, tone, type } from "/panels/theme.js";
 
-export const MOTOR_COLORS = ["#f2b134", "#4da3ff", "#5fd38d", "#ea7fd0"];
 const ORDER = [1, 0, 2, 3];
 
 export const METRICS = {
@@ -16,7 +15,7 @@ export const METRICS = {
 };
 
 const PADDING = { left: 46, right: 16, top: 22, bottom: 20 };
-const font = () => `${12 * grown()}px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`;
+const UNFLOWN = 0.42;
 
 function niceStep(span, count) {
   const rough = span / count;
@@ -86,18 +85,19 @@ export function createTimeline(canvas, seek) {
     const end = flight.time[flight.time.length - 1];
     const x = (time) => left + (time / end) * wide;
     const y = (value) => top + tall - ((value - low) / (high - low)) * tall;
-    pen.font = font();
+    pen.font = type(400, "data");
     pen.textBaseline = "middle";
     pen.lineWidth = 1;
 
     pen.textAlign = "right";
     for (let mark = low; mark <= high + step / 2; mark += step) {
       const line = Math.round(y(mark)) + 0.5;
-      pen.strokeStyle = Math.abs(mark) < 1e-9 && low < 0 ? "#46566a" : "#222b37";
+      pen.strokeStyle = faded("quiet", Math.abs(mark) < 1e-9 ? 0.42 : 0.14);
       pen.beginPath(); pen.moveTo(left, line); pen.lineTo(left + wide, line); pen.stroke();
-      pen.fillStyle = "#93a1b2";
+      pen.fillStyle = tone("quiet");
       pen.fillText(Number(mark.toFixed(2)), left - 7, line);
     }
+    if (METRICS[metric].unit !== "°") { pen.font = type(400); pen.fillText(METRICS[metric].unit, left - 7, 9); pen.font = type(400, "data"); }
     pen.textAlign = "center";
     const gap = niceStep(end, Math.max(2, wide / 90));
     for (let mark = 0; mark <= end + 1e-6; mark += gap) pen.fillText(`${Number(mark.toFixed(1))} s`, Math.max(left + 8, Math.min(x(mark), left + wide - 6)), top + tall + 11);
@@ -106,8 +106,8 @@ export function createTimeline(canvas, seek) {
     ORDER.slice(0, series.length).forEach((slot) => {
       const index = many ? slot : 0;
       const list = series[index];
-      pen.strokeStyle = many ? MOTOR_COLORS[index] : "#62adff";
-      pen.globalAlpha = many && motor !== null && motor !== index ? 0.25 : 1;
+      pen.strokeStyle = many ? motorTone(index) : tone("blue");
+      const strength = many && motor !== null && motor !== index ? 0.25 : 1;
       pen.lineWidth = 1.5;
       pen.beginPath();
       const every = Math.max(1, Math.floor(list.length / wide));
@@ -115,11 +115,21 @@ export function createTimeline(canvas, seek) {
         const spot = [x(flight.time[frame]), y(list[frame])];
         if (frame) pen.lineTo(...spot); else pen.moveTo(...spot);
       }
-      pen.stroke();
+      const split = clock > 0 ? x(clock) : width;
+      [[0, split, 1], [split, width, UNFLOWN]].forEach(([from, to, share]) => {
+        if (to <= from) return;
+        pen.save();
+        const line = new Path2D();
+        line.rect(from, 0, to - from, height);
+        pen.clip(line);
+        pen.globalAlpha = strength * share;
+        pen.stroke();
+        pen.restore();
+      });
       if (!many) {
         pen.lineTo(x(end), y(Math.max(low, Math.min(high, 0))));
         pen.lineTo(x(0), y(Math.max(low, Math.min(high, 0))));
-        pen.fillStyle = "rgba(98, 173, 255, 0.10)";
+        pen.fillStyle = faded("blue", 0.08);
         pen.fill();
       }
       pen.globalAlpha = 1;
@@ -127,11 +137,12 @@ export function createTimeline(canvas, seek) {
 
     const taken = [];
     const rank = (event) => (event.end ? 2 : event.inScene ? 1 : 0);
-    [...events].sort((a, b) => rank(b) - rank(a)).forEach(({ time, text, end: last }) => {
-      const color = last && text === "Crash" ? "#ff8a78" : "#ffbe66";
+    [...events].sort((a, b) => rank(b) - rank(a)).forEach(({ time, text, inScene, end: last }) => {
+      const color = tone(!inScene ? "amber" : last && text !== "Crash" ? "green" : "red");
+      pen.font = type(500);
       const at = Math.round(x(time)) + 0.5;
       pen.strokeStyle = color;
-      pen.globalAlpha = 0.7;
+      pen.globalAlpha = 0.6;
       pen.lineWidth = 1;
       pen.beginPath(); pen.moveTo(at, top - 4); pen.lineTo(at, top + tall); pen.stroke();
       pen.globalAlpha = 1;
@@ -146,33 +157,42 @@ export function createTimeline(canvas, seek) {
     });
 
     const head = x(clock);
-    pen.strokeStyle = "#ffffff";
+    pen.strokeStyle = tone("ink");
     pen.lineWidth = 1.5;
     pen.beginPath(); pen.moveTo(head, top - 6); pen.lineTo(head, top + tall); pen.stroke();
-    pen.fillStyle = "#ffffff";
+    pen.fillStyle = tone("ink");
     pen.beginPath(); pen.moveTo(head - 5, top - 8); pen.lineTo(head + 5, top - 8); pen.lineTo(head, top - 1); pen.fill();
 
     if (over !== null) {
+      pen.font = type(400, "data");
+      pen.strokeStyle = faded("ink", 0.35);
+      pen.lineWidth = 1;
+      pen.beginPath(); pen.moveTo(x(over), top); pen.lineTo(x(over), top + tall); pen.stroke();
+      series.forEach((list, index) => {
+        pen.fillStyle = tone("field");
+        pen.strokeStyle = many ? motorTone(index) : tone("blue");
+        pen.lineWidth = 1.5;
+        pen.beginPath(); pen.arc(x(over), y(list[frameAt(over)]), 3, 0, Math.PI * 2); pen.fill(); pen.stroke();
+      });
       const frame = frameAt(over);
       const { unit } = METRICS[metric];
       const texts = many
-        ? ORDER.map((index) => `${MOTOR_NAMES[index]} ${series[index][frame].toFixed(0)}%`)
+        ? ORDER.map((index) => `${MOTOR_NAMES[index].padEnd(11)} ${series[index][frame].toFixed(0).padStart(3)}%`)
         : [`${series[0][frame].toFixed(1)}${unit === "°" ? "" : " "}${unit}`];
       const lines = [`${over.toFixed(2)} s`, ...texts];
       const box = Math.max(...lines.map((line) => pen.measureText(line).width)) + 14;
       const at = x(over) + box + 12 > width ? x(over) - box - 8 : x(over) + 8;
       const tallBox = lines.length * 16 + 6;
       const from = Math.max(1, Math.min(top, height - tallBox - 1));
-      pen.fillStyle = "rgba(38, 47, 60, 0.97)";
-      pen.fillRect(at, from, box, tallBox);
+      pen.fillStyle = tone("hover");
+      pen.strokeStyle = tone("edge");
+      pen.lineWidth = 1;
+      pen.beginPath(); pen.roundRect(Math.round(at) + 0.5, Math.round(from) + 0.5, box, tallBox, 4); pen.fill(); pen.stroke();
       pen.textAlign = "left";
       lines.forEach((line, index) => {
-        pen.fillStyle = index === 0 ? "#a9b6c5" : many ? MOTOR_COLORS[ORDER[index - 1]] : "#ffffff";
+        pen.fillStyle = index === 0 ? tone("quiet") : many ? motorTone(ORDER[index - 1]) : tone("ink");
         pen.fillText(line, at + 7, from + 11 + index * 16);
       });
-      pen.strokeStyle = "rgba(255, 255, 255, 0.35)";
-      pen.lineWidth = 1;
-      pen.beginPath(); pen.moveTo(x(over), top); pen.lineTo(x(over), top + tall); pen.stroke();
     }
   }
 

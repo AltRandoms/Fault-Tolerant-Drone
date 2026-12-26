@@ -29,7 +29,7 @@ void main() { ray = lens * vec3(place.xy, 1.0); gl_Position = vec4(place.xy, 0.0
 in vec3 ray; out vec4 shown;
 void main() {
   float up = normalize(ray).z;
-  vec3 color = mix(vec3(0.150, 0.205, 0.280), vec3(0.050, 0.062, 0.085), smoothstep(0.0, 0.5, up));
+  vec3 color = mix(vec3(0.155, 0.180, 0.208), vec3(0.058, 0.068, 0.080), smoothstep(0.0, 0.45, up));
   float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
   shown = vec4(color + grain / 255.0, 1.0);
 }`];
@@ -47,13 +47,16 @@ float lines(vec2 at, float gap, float wide) {
 void main() {
   float far = length(spot - eye.xy);
   float inside = step(max(abs(spot.x), abs(spot.y)), 20.0);
-  vec3 color = mix(vec3(0.075, 0.090, 0.115), vec3(0.098, 0.120, 0.152), inside);
+  vec3 color = mix(vec3(0.074, 0.085, 0.098), vec3(0.094, 0.109, 0.126), inside);
   float strength = mix(0.35, 1.0, inside);
-  color += strength * (vec3(0.050, 0.068, 0.088) * lines(spot, 1.0, 1.0) + vec3(0.145, 0.215, 0.285) * lines(spot, 5.0, 1.2));
+  color += strength * (vec3(0.036, 0.042, 0.049) * lines(spot, 1.0, 1.0) + vec3(0.105, 0.124, 0.146) * lines(spot, 5.0, 1.2));
+  vec2 middleLine = 1.0 - min(abs(spot) / fwidth(spot) / 1.4, 1.0);
+  color = mix(color, vec3(0.62, 0.31, 0.28), middleLine.y * inside * 0.8);
+  color = mix(color, vec3(0.37, 0.52, 0.32), middleLine.x * inside * 0.8);
   vec2 edge = abs(abs(spot) - 20.0) / fwidth(spot);
   float border = max(edge.x < 1.5 && abs(spot.y) < 20.0 ? 1.0 : 0.0, edge.y < 1.5 && abs(spot.x) < 20.0 ? 1.0 : 0.0);
-  color = mix(color, vec3(0.42, 0.66, 0.90), border * 0.85);
-  shown = vec4(mix(color, vec3(0.150, 0.205, 0.280), smoothstep(30.0, 190.0, far)), 1.0);
+  color = mix(color, vec3(0.38, 0.55, 0.71), border * 0.6);
+  shown = vec4(mix(color, vec3(0.155, 0.180, 0.208), smoothstep(30.0, 190.0, far)), 1.0);
 }`];
 
 const LINES = [`${HEAD}
@@ -147,7 +150,7 @@ void main() {
 in float across, strength; out vec4 shown;
 void main() {
   float a = strength * pow(max(1.0 - across * across, 0.0), 1.5);
-  shown = vec4(vec3(0.80, 0.89, 0.97) * a, a);
+  shown = vec4(vec3(0.82, 0.87, 0.92) * a, a);
 }`];
 
 export const multiply = (a, b) => {

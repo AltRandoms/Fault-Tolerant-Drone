@@ -305,7 +305,7 @@ def test_wear_is_sent_over_time_so_the_propellers_can_show_it():
 
 
 def test_every_script_the_page_needs_is_served():
-    for file in PAGES.values():
+    for file in (file for file in PAGES.values() if file.suffix != ".woff2"):
         for needed in re.findall(r'(?:from |src=|href=)"(/[^"]+)"', file.read_text(encoding="utf-8")):
             assert needed in PAGES
 

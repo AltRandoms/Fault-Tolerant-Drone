@@ -1,7 +1,6 @@
 import { MOTOR_NAMES } from "/scene/drone.js";
 import { ICONS } from "/panels/icons.js";
 import { dragged, recall, remember } from "/panels/layout.js";
-import { MOTOR_COLORS } from "/panels/timeline.js";
 
 const SAVED = "drone-data";
 const WIDTHS = [184, 620];
@@ -11,7 +10,7 @@ const plain = (value) => (Math.round(value * 10) / 10 + 0).toFixed(1);
 
 function windWords([x, y, z]) {
   const speed = Math.hypot(x, y, z);
-  return speed < 0.1 ? ["None", ""] : [speed.toFixed(1), `m/s ${WAYS[(Math.round(Math.atan2(x, y) / (Math.PI / 4)) + 8) % 8]}`];
+  return speed < 0.1 ? ["0.0", "m/s", ""] : [speed.toFixed(1), "m/s", WAYS[(Math.round(Math.atan2(x, y) / (Math.PI / 4)) + 8) % 8]];
 }
 
 const READINGS = {
@@ -20,7 +19,7 @@ const READINGS = {
   Forward: (flight, frame) => [plain(flight.forward[frame]), "m"],
   "Speed across": (flight, frame) => [flight.sideSpeed[frame].toFixed(1), "m/s"],
   Climb: (flight, frame) => [plain(flight.upSpeed[frame]), "m/s"],
-  Tilt: (flight, frame) => [flight.tilt[frame].toFixed(0), "°"],
+  Tilt: (flight, frame) => [flight.tilt[frame].toFixed(1), "°"],
   Spin: (flight, frame) => [plain(flight.spin[frame]), "turns/s"],
   Wind: (flight, frame) => windWords(flight.wind[frame]),
 };
@@ -89,15 +88,15 @@ export function createData(root, make, pick) {
   root.append(card, chip);
 
   const outputs = Object.keys(READINGS).map((name) => {
-    const [value, unit] = [make("output", {}), make("small", {})];
-    const row = make("div", { className: "reading" }, make("span", { textContent: name }), make("b", {}, value, unit));
+    const [value, unit, way] = [make("output", {}), make("small", {}), make("i", {})];
+    const row = make("div", { className: "reading" }, make("span", {}, name, way), make("b", {}, value, unit));
     list.append(row);
-    return { name, value, unit, row };
+    return { name, value, unit, way, row };
   });
   const meters = [1, 0, 2, 3].map((motor) => {
     const value = make("output", {});
     const meter = make("button", { className: "gauge", type: "button", onclick: () => pick(motor) }, make("span", { textContent: MOTOR_NAMES[motor] }), value, make("i", {}));
-    meter.style.setProperty("--tone", MOTOR_COLORS[motor]);
+    meter.style.setProperty("--tone", `var(--motor-${motor})`);
     gauges.append(meter);
     return { motor, value, meter };
   });
@@ -162,7 +161,7 @@ export function createData(root, make, pick) {
     latest = [flight, frame];
     if (!opened()) return;
     look(flight, frame);
-    outputs.forEach(({ name, value, unit }) => { [value.textContent, unit.textContent] = READINGS[name](flight, frame); });
+    outputs.forEach(({ name, value, unit, way }) => { [value.textContent, unit.textContent, way.textContent = ""] = READINGS[name](flight, frame); });
     meters.forEach(({ motor, value, meter }) => {
       const broken = flight.failed.includes(motor) && flight.time[frame] >= flight.failedAt[motor] - 1e-9;
       const share = broken ? 0 : Math.min(1, flight.effort[frame][motor]);
