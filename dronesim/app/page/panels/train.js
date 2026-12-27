@@ -763,10 +763,11 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
       heading: () => (view.chase && replay ? replay.heading(view.picked, clock) : null),
       pick: (index) => { if (index !== null || !(view.solo || view.follow)) setView({ picked: index }); },
       isolate: (index) => setView({ picked: index, solo: true, follow: true }),
-      trail() {
-        if (!replay || view.picked === null || !showPath()) return null;
+      areas: () => [],
+      trails() {
+        if (!replay || view.picked === null || !showPath()) return [];
         path ??= replay.trail(view.picked);
-        return { points: path, now: clock, accent: accent() };
+        return [{ points: path, now: clock, flown: [...accent(), 0.95], ahead: [1, 1, 1, 0.3] }];
       },
     },
     draw,

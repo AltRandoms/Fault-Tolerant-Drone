@@ -19,8 +19,10 @@ const STEADY = 0.5;
 export const VIEWS = {
   sandbox: { yaw: 0.55, pitch: 0.3, distance: 9, middle: [0, 0, 10] },
   train: { yaw: 0.62, pitch: 0.42, distance: 50, middle: [0, 0, 7] },
+  compare: { yaw: 0.62, pitch: 0.4, distance: 46, middle: [0, 0, 8] },
   "menu-sandbox": { yaw: 0.6, pitch: 0.16, distance: 7.5, middle: [0, 0, 10] },
   "menu-train": { yaw: 0.75, pitch: 0.42, distance: 37, middle: [0, 0, 9] },
+  "menu-compare": { yaw: 0.6, pitch: 0.24, distance: 17, middle: [0, 0, 10] },
 };
 
 const chance = (index) => { const value = Math.sin(index * 127.1 + 311.7) * 43758.5453; return value - Math.floor(value); };
@@ -42,13 +44,17 @@ function axesOf(quarters) {
 
 const drone = (turns, power, down = false, failed = []) => ({ failed, snapped: down ? [0, 1, 2, 3] : [], turns, power: down ? [0, 0, 0, 0] : power });
 const waiting = (index, accent, size) => ({ spot: [...place(index), -FEET * size], axes: LEVEL, size, accent, drone: drone([0, 0, 0, 0], [0, 0, 0, 0]) });
-const each = (one) => Array.from({ length: COUNT }, (_, index) => one(index));
+const each = (one, count = COUNT) => Array.from({ length: count }, (_, index) => one(index));
 
 export function idle(accent, size, seconds, still) {
   const time = still ? 0 : seconds;
   const spin = [0, 1, 2, 3].map((motor) => time * TURNING * 0.7 + motor);
   return {
     one: () => [{ spot: [0, 0, 10 + 0.12 * Math.sin(time * 1.1)], axes: leaning(0.03 * Math.sin(time * 0.9), 0.025 * Math.sin(time * 0.7)), size, accent, drone: drone(spin, Array(4).fill(HOVER_POWER)) }],
+    four: (accents) => each((index) => {
+      const [side, ahead] = [(index % 2) * 2 - 1, Math.floor(index / 2) * 2 - 1];
+      return { spot: [side * 2.2, ahead * 2.2, 10 + 0.14 * Math.sin(time * 1.1 + index)], axes: leaning(0.04 * Math.sin(time * 0.9 + index), 0.03 * Math.sin(time * 0.7 + index)), size, accent: accents[index], drone: drone(spin.map((angle) => angle + index), Array(4).fill(HOVER_POWER)) };
+    }, accents.length),
     many: () => each((index) => {
       const [pace, start] = [0.8 + chance(index) * 0.6, chance(index + 40) * 6.28];
       return { spot: [...place(index), 9 + 0.35 * Math.sin(time * pace + start)], axes: leaning(0.05 * Math.sin(time * pace + start), 0.05 * Math.cos(time * pace * 0.8 + start)), size: SIZE, accent, drone: drone(spin.map((angle) => angle + index), Array(4).fill(HOVER_POWER)) };
@@ -63,7 +69,7 @@ export function createReplay(buffer, about) {
   const routes = wide > GOAL;
   const [ended, landed] = [[], []];
   numbers.subarray(0, drones).forEach((value, index) => { landed[index] = value < -1; ended[index] = value < -1 ? -value - 2 : value; });
-  const spins = each((index) => [0, 1, 2, 3].map((motor) => index + motor));
+  const spins = each((index) => [0, 1, 2, 3].map((motor) => index + motor), drones);
   let before = 0;
 
   function row(frame, index) {
@@ -139,7 +145,7 @@ export function createReplay(buffer, about) {
         broken: power.map((share) => share < 0),
       };
     },
-    shown: routes ? FLYING : drones,
+    shown: routes ? Math.min(FLYING, drones) : drones,
     poses(time, accent, size) {
       const passed = Math.max(0, time - before);
       before = time;
@@ -164,9 +170,9 @@ export function createReplay(buffer, about) {
         const unseen = (over && !down) || (routes && index >= FLYING);
         return {
           goal, spot: [x + mixed[0] / places, y + mixed[1] / places, Math.max(-FEET * size, height)],
-          axes: axesOf(mixed.slice(3, 7)), size: unseen ? 0 : size, gone: over && !safe, safe, accent, drone: drone(spins[index], safe ? [0, 0, 0, 0] : power, down && !safe, failed),
+          axes: axesOf(mixed.slice(3, 7)), size: unseen ? 0 : size, gone: over && !safe, safe, accent: Array.isArray(accent[0]) ? accent[index] : accent, drone: drone(spins[index], safe ? [0, 0, 0, 0] : power, down && !safe, failed),
         };
-      });
+      }, drones);
     },
   };
 }

@@ -86,7 +86,7 @@ def test_every_example_is_quick_enough_to_drag_a_slider():
         assert time.perf_counter() - started < 1.5
 
 
-def test_repeated_flights_are_remembered_and_never_overlap(monkeypatch):
+def test_repeated_flights_are_remembered_and_never_overlap():
     active, most, runs = 0, 0, []
 
     def slow(values):
@@ -98,8 +98,7 @@ def test_repeated_flights_are_remembered_and_never_overlap(monkeypatch):
         active -= 1
         return values
 
-    monkeypatch.setattr(sandbox, "run", slow)
-    desk = server.FlightDesk(size=3)
+    desk = server.FlightDesk(slow, size=3)
     threads = [
         threading.Thread(target=desk.run, args=({"value": index % 3},))
         for index in range(9)

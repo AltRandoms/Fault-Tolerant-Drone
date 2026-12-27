@@ -14,7 +14,7 @@ from urllib.parse import unquote, urlsplit
 import numpy as np
 import torch
 
-from dronesim.app import sandbox, settings
+from dronesim.app import compare, sandbox, settings
 from dronesim.app.trainer import RUNS, Trainer
 from dronesim.training.phases import PHASES
 
@@ -52,23 +52,24 @@ VERSION = fingerprint(*(file.read_bytes() for file in SOURCES))
 
 
 class FlightDesk:
-    def __init__(self, size=40):
-        self.size = size
+    def __init__(self, make, size=40):
+        self.make, self.size = make, size
         self.lock = threading.Lock()
         self.finished = OrderedDict()
 
-    def run(self, values):
-        key = json.dumps(values, sort_keys=True)
+    def run(self, values, *others):
+        key = json.dumps([values, others], sort_keys=True, default=str)
         with self.lock:
             if key not in self.finished:
-                self.finished[key] = compact(sandbox.run(values))
+                self.finished[key] = self.make(values, *others)
             self.finished.move_to_end(key)
             if len(self.finished) > self.size:
                 self.finished.popitem(last=False)
             return self.finished[key]
 
 
-DESK = FlightDesk()
+DESK = FlightDesk(lambda values: compact(sandbox.run(values)))
+WORLDS = FlightDesk(compare.run, 20)
 
 
 class Server(ThreadingHTTPServer):
@@ -117,6 +118,8 @@ class Handler(BaseHTTPRequestHandler):
         trainer = self.server.trainer
         if self.path == "/sandbox":
             self.reply(200, SETTINGS)
+        elif self.path == "/compare/about":
+            self.reply(200, compare.ABOUT)
         elif self.path == "/version":
             self.reply(200, json.dumps({"version": VERSION, "busy": trainer.working or trainer.measuring}).encode())
         elif self.path == "/training/about":
@@ -144,7 +147,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
-            if self.path not in ("/run", "/ground", "/training", "/quit") or self.headers.get("Content-Type") != "application/json":
+            if self.path not in ("/run", "/ground", "/compare", "/training", "/quit") or self.headers.get("Content-Type") != "application/json":
                 raise ValueError("Unknown request")
             length = int(self.headers.get("Content-Length", 0))
             if not 0 <= length <= LONGEST_REQUEST:
@@ -155,6 +158,8 @@ class Handler(BaseHTTPRequestHandler):
                 threading.Thread(target=self.server.shutdown).start()
             elif self.path == "/run":
                 self.reply(200, DESK.run(wish))
+            elif self.path == "/compare":
+                self.reply(200, WORLDS.run(wish, self.server.trainer.policies(compare.TRAINED)))
             elif self.path == "/ground":
                 self.reply(200, json.dumps(sandbox.describe_ground(wish)).encode())
             else:

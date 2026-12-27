@@ -1,7 +1,7 @@
 import { calm, recall, remember } from "/panels/layout.js";
 
 const SAVED = "drone-section";
-const PLACES = ["sandbox", "train"];
+const PLACES = ["sandbox", "train", "compare"];
 const LEAVE = { duration: 200, easing: "cubic-bezier(0.7, 0, 0.84, 0)", fill: "both" };
 const ENTER = { duration: 300, easing: "cubic-bezier(0.16, 1, 0.3, 1)", fill: "both" };
 const EDGES = { right: "translateX(calc(100% + var(--rail)))", bottom: "translateY(100%)" };

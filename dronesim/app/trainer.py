@@ -85,6 +85,16 @@ class Trainer:
                     return folder / f"round-{number:04d}.pt"
         return None
 
+    def policies(self, phases):
+        return {phase: self.best_policy(phase) for phase in phases}
+
+    def best_policy(self, phase):
+        passed = self.passed_policy(phase)
+        if passed:
+            return passed, True
+        saved = [path for folder in self.folders(phase) for path in sorted(folder.glob("round-*.pt"))[:0:-1]]
+        return (saved[0], False) if saved else None
+
     def unlocked(self, phase):
         after = PHASES[phase].after
         return after is None or self.passed_policy(after) is not None

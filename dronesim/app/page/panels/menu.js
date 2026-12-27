@@ -16,7 +16,7 @@ export function createMenu({ root, button, name, help }, { useScenario, reset, s
   const refreshers = [];
   let page = PAGES[0];
   let section = "sandbox";
-  const names = { sandbox: "", train: "" };
+  const names = { sandbox: "", train: "", compare: "" };
   const side = make("div", { className: "menu-tabs", role: "tablist", ariaLabel: "Menu" });
   const body = make("div", { className: "menu-body" });
 
@@ -116,11 +116,11 @@ export function createMenu({ root, button, name, help }, { useScenario, reset, s
     enter(next) {
       if (!(next in names)) return;
       section = next;
-      root.querySelectorAll("[data-only]").forEach((part) => { part.hidden = part.dataset.only !== section; });
+      root.querySelectorAll("[data-only]").forEach((part) => { part.hidden = !part.dataset.only.split(" ").includes(section); });
       turnTo(section === "sandbox" ? "Scenarios" : "View");
       label();
     },
-    phase(title) { names.train = title; label(); },
+    title(place, words) { names[place] = words; label(); },
     current(title) {
       names.sandbox = title;
       label();

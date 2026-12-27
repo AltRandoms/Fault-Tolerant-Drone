@@ -18,7 +18,7 @@
 <button class="icon" data-go="menu" data-icon="home" data-tip="Main menu" aria-label="Main menu"></button>
 <button data-go="sandbox" data-icon="sandbox" aria-label="Sandbox"><span>Sandbox</span></button>
 <button data-go="train" data-icon="train" aria-label="Train"><span>Train</span><i id="busy" hidden></i></button>
-<button data-icon="compare" data-tip="Compare is in development" aria-disabled="true" aria-label="Compare, in development"><span>Compare</span></button>
+<button data-go="compare" data-icon="compare" aria-label="Compare"><span>Compare</span></button>
 </nav>
 <button id="menu-button" popovertarget="menu" aria-haspopup="dialog" aria-expanded="false" aria-label="Menu"><span id="scenario"></span></button>
 </div>
@@ -40,12 +40,29 @@
 <button id="train-over" disabled class="icon" data-icon="back" data-tip="Start a new run" aria-label="Start over"></button>
 </div>
 </div>
+<div class="middle" data-for="compare" hidden>
+<div class="cluster" role="group" aria-label="World">
+<button id="compare-dice" data-icon="dice" data-tip="Fly a new world" data-keys="D" aria-label="New world"><span>New world</span></button>
+<button id="compare-last" class="icon" data-icon="undo" data-tip="Back to the last world" data-keys="B" aria-label="Back to the last world" disabled></button>
+</div>
+<div class="cluster" role="group" aria-label="Flight">
+<button id="compare-play" class="primary" data-icon="play" data-tip="Play or pause" data-keys="Space"><span>Play</span></button>
+<button id="compare-stop" class="icon" data-icon="stop" data-tip="Go back to the start" aria-label="Go back to the start"></button>
+<select id="compare-pace" aria-label="Playback speed"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+</div>
+</div>
 <div class="ends">
 <div class="cluster" data-for="sandbox" role="group" aria-label="View and edit">
 <button id="undo" class="icon" data-icon="undo" data-tip="Undo" data-keys="Ctrl+Z" aria-label="Undo"></button>
 <button id="redo" class="icon" data-icon="redo" data-tip="Redo" data-keys="Ctrl+Y" aria-label="Redo"></button>
 <button id="follow" class="icon extra" data-icon="follow" data-tip="Keep the camera with the drone" data-keys="C" aria-label="Keep the camera with the drone"></button>
 <button id="overview" class="icon extra" data-icon="overview" data-tip="Show the whole flight" data-keys="Home" aria-label="Show the whole flight"></button>
+</div>
+<div class="cluster" data-for="compare" role="group" aria-label="View" hidden>
+<button id="compare-solo" class="icon extra" data-icon="solo" data-tip="Show only one pilot" data-keys="I" aria-label="Show only one pilot"></button>
+<button id="compare-follow" class="icon extra" data-icon="follow" data-tip="Keep the camera with one pilot" data-keys="C" aria-label="Keep the camera with one pilot"></button>
+<button id="compare-chase" class="icon extra" data-icon="chase" data-tip="Chase one pilot from behind" data-keys="V" aria-label="Chase one pilot from behind"></button>
+<button id="compare-overview" class="icon extra" data-icon="overview" data-tip="Show the whole arena" data-keys="Home" aria-label="Show the whole arena"></button>
 </div>
 <div class="cluster" data-for="train" role="group" aria-label="View" hidden>
 <button id="train-solo" class="icon extra" data-icon="solo" data-tip="Show only one drone" data-keys="I" aria-label="Show only one drone"></button>
@@ -72,7 +89,7 @@
 <div class="summary">
 <i id="lamp" class="lamp"></i><strong id="status" role="status"></strong>
 <div id="feed" class="feed"></div>
-<span id="clock"></span>
+<span id="clock" class="clock"></span>
 <button id="graph-toggle" class="icon small turns" data-icon="down" data-tip="Show or hide the graph" aria-label="Graph"></button>
 </div>
 <canvas id="timeline" tabindex="0" role="slider" aria-label="Flight time" aria-valuemin="0"></canvas>
@@ -96,9 +113,9 @@
 </main>
 <main id="train" class="section" aria-label="Train">
 <h1 class="unseen">Train</h1>
-<div id="readouts" data-from="fade">
+<div class="readouts" data-from="fade">
 <section class="readout" aria-label="This run"><dl id="train-card"></dl></section>
-<section id="train-drone" class="readout" aria-label="This drone" hidden></section>
+<section id="train-drone" class="readout single" aria-label="This drone" hidden></section>
 </div>
 <section id="finish" data-from="fade" role="status" hidden></section>
 <section id="progress" class="strip" data-from="bottom" aria-label="Progress">
@@ -132,13 +149,45 @@
 </section>
 </aside>
 </main>
+<main id="compare" class="section" aria-label="Compare">
+<h1 class="unseen">Compare</h1>
+<div class="readouts" data-from="fade">
+<section class="readout" aria-label="Results"><table id="compare-table"></table></section>
+<section id="compare-drone" class="readout single" aria-label="This pilot" hidden></section>
+</div>
+<section class="strip" data-from="bottom" aria-label="Flights">
+<div id="compare-handle" class="handle flat" role="separator" aria-orientation="horizontal" aria-label="Graph height" tabindex="0"></div>
+<div class="summary">
+<i id="compare-lamp" class="lamp"></i><strong id="compare-status" role="status"></strong>
+<div id="compare-feed" class="feed"></div>
+<span id="compare-clock" class="clock"></span>
+<button id="compare-toggle" class="icon small turns" data-icon="down" data-tip="Show or hide the graph" aria-label="Graph"></button>
+</div>
+<canvas id="compare-graph" tabindex="0" role="slider" aria-label="Flight time" aria-valuemin="0"></canvas>
+</section>
+<nav class="rail" data-from="right" aria-label="Sidebar">
+<span></span>
+<button id="compare-side-toggle" class="icon" data-icon="panel" data-tip="Show or hide the sidebar" data-keys="S" aria-label="Sidebar"></button>
+</nav>
+<aside id="compare-side" class="side" data-from="right" aria-label="Settings">
+<div id="compare-side-handle" class="handle upright" role="separator" aria-orientation="vertical" aria-label="Sidebar width" tabindex="0"></div>
+<section class="outliner" aria-label="Pilots">
+<div class="heading"><h2>Pilots</h2><button id="compare-everyone" hidden>Show all</button><button id="pilots-toggle" class="icon small turns" data-icon="down" data-tip="Show or hide the pilots" aria-label="Pilots"></button></div>
+<div id="pilots" class="items"></div>
+</section>
+<section class="details" aria-label="World">
+<div id="pilots-handle" class="handle flat outliner-handle" role="separator" aria-orientation="horizontal" aria-label="Pilots height" tabindex="0"></div>
+<div id="compare-fields" class="fields"></div>
+</section>
+</aside>
+</main>
 </div>
 <main id="home" class="section" aria-label="Main menu">
 <h1>Fault-tolerant drone</h1>
 <div id="choices">
 <button data-go="sandbox" data-icon="sandbox"><span><strong>Sandbox</strong></span><kbd>1</kbd></button>
 <button data-go="train" data-icon="train"><span><strong>Train</strong></span><kbd>2</kbd></button>
-<button data-icon="compare" aria-disabled="true"><span><strong>Compare</strong></span><small>In development</small></button>
+<button data-go="compare" data-icon="compare"><span><strong>Compare</strong></span><kbd>3</kbd></button>
 </div>
 </main>
 <div id="menu" popover role="dialog" aria-label="Menu"></div>
@@ -182,6 +231,35 @@
 <dt><kbd>N</kbd></dt><dd>Failure spotter on or off</dd>
 <dt><kbd>T</kbd></dt><dd>Live or full graph</dd>
 <dt><kbd>S</kbd><kbd>G</kbd><kbd>L</kbd></dt><dd>Sidebar, graph, live data</dd>
+</dl>
+</div>
+<div data-only="compare">
+<h3>Mouse and touch</h3>
+<dl>
+<dt>Click</dt><dd>Pick a pilot</dd>
+<dt>Double-click</dt><dd>Show only that pilot and follow it</dd>
+<dt>Drag</dt><dd>Look around</dd>
+<dt>Right-drag</dt><dd>Slide the view. Two fingers on a touchscreen</dd>
+<dt>Scroll</dt><dd>Zoom. Pinch on a touchscreen</dd>
+</dl>
+<h3>Keys</h3>
+<dl>
+<dt><kbd>D</kbd></dt><dd>Fly a new world</dd>
+<dt><kbd>B</kbd></dt><dd>Back to the last world</dd>
+<dt><kbd>1</kbd>–<kbd>4</kbd></dt><dd>Show or hide a pilot</dd>
+<dt><kbd>I</kbd></dt><dd>Show only one pilot</dd>
+<dt><kbd>Space</kbd></dt><dd>Play or pause</dd>
+<dt><kbd>R</kbd></dt><dd>Replay from the start</dd>
+<dt><kbd>←</kbd><kbd>→</kbd></dt><dd>Step. Shift steps 1 s</dd>
+<dt><kbd>[</kbd><kbd>]</kbd></dt><dd>Play slower or faster</dd>
+<dt><kbd>,</kbd><kbd>.</kbd></dt><dd>Last or next pilot</dd>
+<dt><kbd>C</kbd></dt><dd>Keep the camera with one pilot</dd>
+<dt><kbd>V</kbd></dt><dd>Chase it from behind</dd>
+<dt><kbd>F</kbd></dt><dd>Zoom to the pilot you picked</dd>
+<dt><kbd>Home</kbd></dt><dd>Show the whole arena</dd>
+<dt><kbd>Esc</kbd></dt><dd>Let go of the pilot, or back to the start</dd>
+<dt><kbd>T</kbd></dt><dd>Live or full graph</dd>
+<dt><kbd>S</kbd><kbd>G</kbd></dt><dd>Sidebar, graph</dd>
 </dl>
 </div>
 <div data-only="train">

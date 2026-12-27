@@ -31,6 +31,8 @@ export function blendPose(from, to, share) {
     goal: to.size ? to.goal : null,
     gone: to.gone,
     safe: to.safe,
+    name: to.name,
+    word: to.word,
   };
 }
 

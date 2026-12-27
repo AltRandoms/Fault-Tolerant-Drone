@@ -3,6 +3,7 @@ import { createData } from "/panels/data.js";
 import { make } from "/panels/fields.js";
 import { ICONS, SHAPES } from "/panels/icons.js";
 import { calm, createLayout, recall, remember, shape, startTooltips } from "/panels/layout.js";
+import { createCompare } from "/panels/compare.js";
 import { createMenu } from "/panels/menu.js";
 import { MOTOR_KEYS, createPanels, groupOf } from "/panels/settings.js";
 import { hexColor } from "/scene/renderer.js";
@@ -64,21 +65,23 @@ const app = {
   gentle: 1,
   steepest: 20,
   brush: "Hill",
-  moving: (where) => (where === "train" ? train.moving() : where !== "sandbox" && !calm()),
+  moving: (where) => (where === "train" ? train.moving() : where === "compare" ? compare.moving() : where !== "sandbox" && !calm()),
   poses(where, now) {
     if (where === "train") return train.poses();
+    if (where === "compare") return compare.poses();
     const waiting = idle(accent(), 7, now / 1000, calm());
-    return where === "menu-train" ? waiting.many() : waiting.one();
+    return where === "menu-train" ? waiting.many() : where === "menu-compare" ? waiting.four(compare.colors) : waiting.one();
   },
 
   crowd: {
-    picked: () => train.crowd.picked(),
-    followed: () => train.crowd.followed(),
-    heading: () => train.crowd.heading(),
-    cut: () => train.crowd.cut(),
-    pick: (index) => train.crowd.pick(index),
-    isolate: (index) => train.crowd.isolate(index),
-    trail: () => train.crowd.trail(),
+    picked: () => crowd().picked(),
+    followed: () => crowd().followed(),
+    heading: () => crowd().heading(),
+    cut: () => crowd().cut(),
+    pick: (index) => crowd().pick(index),
+    isolate: (index) => crowd().isolate(index),
+    trails: () => crowd().trails(),
+    areas: () => crowd().areas(),
   },
 
   locked: () => Boolean(result) && (playing || clock > 0),
@@ -269,6 +272,7 @@ const onGround = ([side, forward, height]) => [side, forward, height + viewport.
 const flownByRoute = () => app.values.mode === "Autopilot";
 const lastTime = () => result.time[result.time.length - 1];
 
+const crowd = () => (viewport.where === "compare" ? compare : train).crowd;
 const accent = () => hexColor(ACCENTS[app.look.accent]);
 const viewport = createViewport(element("scene"), element("labels"), app);
 const timeline = createTimeline(element("timeline"), element("feed"), (time) => moveTo(time));
@@ -282,11 +286,17 @@ const train = createTrain({
 }, {
   viewport, accent, accents: ACCENTS, style: () => app.look, setStyle: (changes) => app.setLook(changes), showPath: () => effects.path,
   refreshSwitch: (state) => { element("busy").hidden = !state; element("busy").className = state; },
-  namePhase: (name) => menu.phase(name), openSide: (open) => layout.open("side", open), sideOpen: () => layout?.sideOpen ?? true,
+  namePhase: (name) => menu.title("train", name), openSide: (open) => layout.open("side", open), sideOpen: () => layout?.sideOpen ?? true,
 });
+const compare = createCompare({
+  page: element("compare"), play: element("compare-play"), stop: element("compare-stop"), pace: element("compare-pace"), dice: element("compare-dice"), last: element("compare-last"),
+  solo: element("compare-solo"), follow: element("compare-follow"), chase: element("compare-chase"), overview: element("compare-overview"), list: element("pilots"), everyone: element("compare-everyone"),
+  table: element("compare-table"), readout: element("compare-drone"), sheet: element("compare-fields"), status: element("compare-status"), lamp: element("compare-lamp"), clock: element("compare-clock"),
+  feed: element("compare-feed"), graph: element("compare-graph"),
+}, { viewport, showPath: () => effects.path, nameWorld: (name) => menu.title("compare", name) });
 const sections = createSections({
   menu: element("home"), toolbar: element("toolbar"), switcher: element("modes"), thumb: element("thumb"),
-  pages: { menu: element("home"), sandbox: element("sandbox"), train: element("train") },
+  pages: { menu: element("home"), sandbox: element("sandbox"), train: element("train"), compare: element("compare") },
 }, {
   viewport,
   cover: hiddenBy,
@@ -294,10 +304,12 @@ const sections = createSections({
   enter(next, from) {
     if (from === "sandbox") { stayPaused(); setPlaying(false); }
     if (from === "train") train.leave();
+    if (from === "compare") compare.leave();
     menu.close();
     menu.enter(next);
     if (next !== "menu") layout?.apply(false);
     if (next === "train") train.enter();
+    if (next === "compare") compare.enter();
   },
 });
 const comfortSwitch = (label, key) => ({ label, get: () => comfort[key], set: (on) => setComfort({ [key]: on }) });
@@ -309,6 +321,7 @@ const menu = createMenu({ root: element("menu"), button: element("menu-button"),
     { label: "Show the whole flight", keys: "Home", run: () => fitView(), only: "sandbox" },
     { label: "Zoom to the selection", keys: "F", run: () => viewport.focus(), only: "sandbox" },
     { label: "Show every drone", keys: "Home", run: () => train.watch.showAll(), only: "train" },
+    { label: "Show the whole arena", keys: "Home", run: () => compare.watch.showAll(), only: "compare" },
   ],
   switches: {
     view: [
@@ -316,6 +329,9 @@ const menu = createMenu({ root: element("menu"), button: element("menu-button"),
       { label: "Show only one drone", keys: "I", get: () => train.watch.get().solo, set: (on) => train.watch.set({ solo: on }), only: "train" },
       { label: "Follow one drone", keys: "C", get: () => train.watch.get().follow, set: (on) => train.watch.set({ follow: on }), only: "train" },
       { label: "Chase one drone", keys: "V", get: () => train.watch.get().chase, set: (on) => train.watch.set({ chase: on }), only: "train" },
+      { label: "Show only one pilot", keys: "I", get: () => compare.watch.solo.get(), set: () => compare.watch.solo.flip(), only: "compare" },
+      { label: "Follow one pilot", keys: "C", get: () => compare.watch.get().follow, set: (on) => compare.watch.set({ follow: on }), only: "compare" },
+      { label: "Chase one pilot", keys: "V", get: () => compare.watch.get().chase, set: (on) => compare.watch.set({ chase: on }), only: "compare" },
       { label: "Live data", keys: "L", get: () => data.open, set: () => data.toggle(), only: "sandbox" },
       { label: "Failure spotter", keys: "N", get: () => data.spotting, set: (on) => data.spot(on), only: "sandbox" },
       { label: "Graph", keys: "G", get: () => layout.graphOpen, set: (on) => layout.open("graph", on) },
@@ -357,6 +373,7 @@ function setComfort(changes) {
   layout?.apply(false);
   sections.mark();
   train.draw();
+  compare.draw();
   keepComfort();
 }
 
@@ -654,6 +671,7 @@ function tick(now) {
   }
   previous = now;
   train.tick(now);
+  compare.tick(now);
   viewport.paint();
   requestAnimationFrame(tick);
 }
@@ -700,7 +718,7 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Tab") document.body.classList.add("tabbing");
   if (menu.open) return;
   if (sections.open === "menu" && !event.ctrlKey && !event.altKey && !event.metaKey) sections.key(event);
-  if (!["sandbox", "train"].includes(sections.open)) return;
+  if (!["sandbox", "train", "compare"].includes(sections.open)) return;
   const sandboxed = sections.open === "sandbox";
   const typing = event.target.closest("input, select");
   if (sandboxed && (event.ctrlKey || event.metaKey) && /^[zy]$/i.test(event.key) && !typing) {
@@ -722,7 +740,8 @@ document.addEventListener("keydown", (event) => {
     "=": () => viewport.zoom(1 / 1.2),
     "-": () => viewport.zoom(1.2),
   };
-  const actions = !sandboxed ? { ...shared, ...train.keys } : {
+  const scrub = (way) => compare.scrub(compare.clock + way * (event.shiftKey ? 1 : 0.05));
+  const actions = sections.open === "train" ? { ...shared, ...train.keys } : !sandboxed ? { ...shared, ...compare.keys, ArrowLeft: () => scrub(-1), ArrowRight: () => scrub(1) } : {
     ...shared,
     " ": togglePlay,
     Escape: () => (app.tool !== "select" ? app.setTool("select") : moveTo(0)),
@@ -766,6 +785,7 @@ function arrange({ right, bottom, glide }) {
   sections.mark();
   train.marks();
   train.draw();
+  compare.draw();
   data.fit(element("work").clientWidth - right, element("work").clientHeight - bottom);
   if (sandbox) panels.marks();
 }
@@ -816,16 +836,16 @@ async function open() {
   panels.setup(sandbox.settings);
   layout = createLayout({
     work: element("work"),
-    sides: [element("side"), element("train-side")],
-    handles: { side: [element("side-handle"), element("train-side-handle")], outliner: [element("outliner-handle"), element("phases-handle")], graph: [element("graph-handle"), element("progress-handle")] },
-    toggles: { side: [element("side-toggle"), element("train-side-toggle")], outliner: [element("outliner-toggle"), element("phases-toggle")], graph: [element("graph-toggle"), element("progress-toggle")] },
+    sides: [element("side"), element("train-side"), element("compare-side")],
+    handles: { side: [element("side-handle"), element("train-side-handle"), element("compare-side-handle")], outliner: [element("outliner-handle"), element("phases-handle"), element("pilots-handle")], graph: [element("graph-handle"), element("progress-handle"), element("compare-handle")] },
+    toggles: { side: [element("side-toggle"), element("train-side-toggle"), element("compare-side-toggle")], outliner: [element("outliner-toggle"), element("phases-toggle"), element("pilots-toggle")], graph: [element("graph-toggle"), element("progress-toggle"), element("compare-toggle")] },
     onChange: arrange,
-    lanes: () => (sections.open === "train" ? train.lanes : timeline.lanes),
+    lanes: () => ({ train, compare }[sections.open] || timeline).lanes,
   });
   layout.apply(false);
   showScenario();
   sections.start();
-  fontsReady.then(() => { layout.apply(false); sections.mark(); train.draw(); show(); });
+  fontsReady.then(() => { layout.apply(false); sections.mark(); train.draw(); compare.draw(); show(); });
   panels.refresh();
   run();
   requestAnimationFrame(tick);

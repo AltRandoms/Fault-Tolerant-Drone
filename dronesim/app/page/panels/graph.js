@@ -227,7 +227,7 @@ export function createGraph(canvas, pick) {
     [...values].reverse().forEach(({ color, text }) => {
       pen.fillStyle = color;
       pen.fillText(text, edge, level);
-      edge -= pen.measureText("0").width * (values.length > 1 ? 4 : 6);
+      edge -= Math.max(pen.measureText("0").width * (values.length > 1 ? 4 : 6), pen.measureText(text).width + 8);
     });
   }
 
