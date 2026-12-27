@@ -113,3 +113,14 @@ def test_training_progress_is_only_read_again_when_it_changes(tmp_path, monkeypa
     with open(folder / "log.jsonl", "a") as log:
         log.write(line + "\n")
     assert trainer.now()["score"] == [5, 5] and len(reads) == 2
+
+
+@pytest.mark.parametrize(("host", "status"), [("127.0.0.1", 200), ("localhost:8420", 200), ("evil.example", 403), ("", 403), ("127.0.0.1.evil.example", 403)])
+def test_only_its_own_address_gets_an_answer(host, status, tmp_path):
+    server, thread, _ = running(tmp_path)
+    connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+    connection.request("GET", "/version", headers={"Host": host})
+    assert connection.getresponse().status == status
+    connection.close()
+    server.shutdown()
+    thread.join(10)

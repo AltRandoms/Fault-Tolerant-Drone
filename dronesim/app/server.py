@@ -9,7 +9,7 @@ import webbrowser
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 import numpy as np
 import torch
@@ -23,6 +23,7 @@ LONGEST_REQUEST = 1_000_000
 PAGE = Path(__file__).parent / "page"
 KINDS = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".woff2": "font/woff2"}
 SOURCES = [file for file in sorted(PAGE.parents[1].rglob("*")) if file.suffix in (*KINDS, ".py", ".pt")]
+LOCAL = ("127.0.0.1", "localhost")
 JSON = {"Content-Type": "application/json"}
 
 
@@ -102,6 +103,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(name.replace("_", "-"), value)
         self.end_headers()
         self.wfile.write(body)
+
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        if urlsplit(f"//{self.headers.get('Host', '')}").hostname in LOCAL:
+            return True
+        self.close_connection = True
+        self.reply(403, b'{"error": "Open the app at its own address"}', Connection="close")
+        return False
 
     def do_GET(self):
         trainer = self.server.trainer

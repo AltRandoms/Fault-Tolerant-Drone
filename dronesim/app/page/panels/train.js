@@ -2,9 +2,10 @@ import { createFields, make } from "/panels/fields.js";
 import { ICONS } from "/panels/icons.js";
 import { calm, recall, remember } from "/panels/layout.js";
 import { createFeed, createGraph } from "/panels/graph.js";
+import { GOALS, HELP, PHASES, SHARES, WORDS, percent } from "/panels/phases.js";
+import { createReadout } from "/panels/readout.js";
 import { tone } from "/panels/theme.js";
 import { SIZE, createReplay, idle } from "/scene/crowd.js";
-import { MOTOR_NAMES } from "/scene/drone.js";
 import { COUNT } from "/scene/journey.js";
 
 const SAVED = "drone-training";
@@ -15,36 +16,6 @@ const TITLE = document.title;
 const PAUSE_BETWEEN = 0.5;
 const AGAIN = 450;
 const BUSY = ["starting", "training", "pausing"];
-const PHASES = {
-  hover: { name: "Hover", learning: "Learning to hover", marks: ["Held"], before: "Untrained policy", failing: (test, { hold }) => `${percent(test.held)} of test flights held their spot. It needs ${percent(hold)}.`, passing: (test) => `Held its spot in ${percent(test.held)} of test flights.`, next: "targets", goal: ({ close, hold, flights }) => `Stay within ${close} m in ${percent(hold)} of ${flights.toLocaleString("en")} new flights` },
-  targets: { name: "Targets", next: "failures", learning: "Learning to fly to areas", marks: ["Reached", "Held", "Time"], before: "Hover policy", failing: (test, { reach, hold }) => (test.reached < reach ? `${percent(test.reached)} of test flights reached every area. It needs ${percent(reach)}.` : `It reached the areas, but only ${percent(test.held)} still hovered well. It needs ${percent(hold)}.`), passing: (test) => `Reached every area in ${percent(test.reached)} of test flights.`, goal: ({ areas, reach, flights }) => `Reach ${areas} areas in ${percent(reach)} of ${flights.toLocaleString("en")} new flights, and still pass Hover` },
-  failures: { name: "Failures", learning: "Learning to survive failures", marks: ["Recovered", "Landed", "Reached", "Held"], before: "Targets policy", failing: (test, needs) => shortfall(test, needs), passing: (test) => `Recovered from ${percent(test.recovered)} of single failures, and landed ${percent(test.landed)} of double ones.`, goal: ({ recover, land, flights }) => `Survive ${percent(recover)} of single failures and land ${percent(land)} of double ones, in ${flights.toLocaleString("en")} new flights` },
-};
-const NEEDS = [["recovered", "recover", "recovered from one lost motor"], ["landed", "land", "landed on two motors"], ["reached", "reach", "reached every area"], ["held", "hold", "held their spot"]];
-const shortfall = (test, needs) => {
-  const [key, need, words] = NEEDS.find(([key, need]) => test[key] < needs[need]) || NEEDS[0];
-  return `${percent(test[key])} of test flights ${words}. It needs ${percent(needs[need])}.`;
-};
-const WORDS = {
-  none: ["Not trained yet", "Train"],
-  starting: ["Getting ready", "Pause"],
-  training: ["Learning", "Pause"],
-  pausing: ["Finishing this round", "Pause"],
-  paused: ["Paused", "Continue"],
-  stopped: ["Training stopped", "Continue"],
-  finished: ["Finished", "Train again"],
-};
-const HELP = {
-  Round: "Fly a little, then learn from it",
-  Score: "100 is perfect",
-  Crashed: "Practice flights that ended in a crash",
-  Held: "Test flights that stayed on their spot",
-  Reached: "Test flights that reached every area",
-  Time: "Average time to reach every area",
-  Recovered: "One lost motor: flying again, within 5 m of its area",
-  Landed: "Two lost motors: a soft landing within 20 s",
-  "Time left": "At the speed of this run so far",
-};
 const GROUPS = {
   training: { name: "Training", icon: "training", tone: "var(--tone-drone)" },
   look: { name: "Look", icon: "look", tone: "var(--tone-look)" },
@@ -56,11 +27,8 @@ const READ_EVERY = 80;
 const RETRIES = 5;
 const IDLE = 3000;
 const RETRY_AFTER = 2000;
-const SHARES = { Held: "held", Reached: "reached", Recovered: "recovered", Landed: "landed" };
-const GOALS = { Held: "hold", Reached: "reach", Recovered: "recover", Landed: "land" };
 
 const spell = (seconds) => (seconds < 90 ? `${Math.max(5, Math.round(seconds / 5) * 5)} seconds` : `${Math.round(seconds / 60)} minutes`);
-const percent = (share) => `${Math.floor(share * 100 + 1e-6)}%`;
 
 export function createTrain({ page, primary, over, phases, groups, details, title, sheets, card, status, watching, newest, graph, feed: bar, lamp, play, pace, solo, follow, chase, overview, finish, readout }, { viewport, accent, accents, style, setStyle, showPath, refreshSwitch, namePhase, openSide, sideOpen }) {
   let facts = null;
@@ -107,6 +75,7 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
   let problem = "";
   let outputs = {};
   let feed = null;
+  const reading = createReadout(readout);
   const kit = createFields(() => keep());
   const machineKit = createFields(() => keep());
   const lookKit = createFields(() => keepView());
@@ -274,28 +243,9 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
     viewport.refresh();
   }
 
-  const meters = [1, 0, 2, 3].map((motor) => {
-    const value = make("output", {});
-    const meter = make("div", { className: "gauge" }, make("span", { textContent: MOTOR_NAMES[motor] }), value, make("i", {}));
-    meter.style.setProperty("--tone", `var(--motor-${motor})`);
-    return { motor, value, meter };
-  });
-  const readouts = ["Height", "Speed", "Tilt", "Spin"].map((name) => ({ name, value: make("dd", {}) }));
-  const heading = make("h2", {});
-  readout.append(heading, make("dl", {}, ...readouts.flatMap(({ name, value }) => [make("dt", { textContent: name }), value])), make("div", { className: "gauges" }, ...meters.map(({ meter }) => meter)));
-
   function readings(now = 0) {
     readAt = now;
-    readout.hidden = view.picked === null || !replay;
-    if (readout.hidden) return;
-    const { height, speed, tilt, spin, power, broken } = replay.facts(view.picked, clock);
-    heading.textContent = `Drone ${view.picked + 1}`;
-    [`${height.toFixed(1)} m`, `${speed.toFixed(1)} m/s`, `${tilt.toFixed(0)}°`, `${Math.abs(spin).toFixed(1)} turns/s`].forEach((text, at) => { readouts[at].value.textContent = text; });
-    meters.forEach(({ motor, value, meter }) => {
-      value.textContent = broken[motor] ? "Broken" : `${Math.round(power[motor] * 100)}%`;
-      meter.classList.toggle("broken", broken[motor]);
-      meter.style.setProperty("--share", broken[motor] ? 0 : power[motor]);
-    });
+    reading.show(view.picked === null || !replay ? null : `Drone ${view.picked + 1}`, replay?.facts(view.picked ?? 0, clock));
   }
 
   const release = () => setView({ picked: null });

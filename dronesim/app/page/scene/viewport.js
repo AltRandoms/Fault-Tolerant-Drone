@@ -3,7 +3,9 @@ import { BLADE_HEIGHT, FEET, MOTOR_NAMES, MOTOR_PLACES } from "/scene/drone.js";
 import { calm } from "/panels/layout.js";
 import { faded, rgb, tone, type } from "/panels/theme.js";
 import { add, createModel, paintsFor, spun, turn } from "/scene/model.js";
+import { arrowMesh, discMesh, wallMesh } from "/scene/shapes.js";
 import { createTerrain } from "/scene/terrain.js";
+import { cross, dot, limit, minus, unit } from "/scene/vectors.js";
 import { createRenderer, dropped, flatten, multiply, place, stretch } from "/scene/renderer.js";
 
 const VIEW_ANGLE = (42 * Math.PI) / 180;
@@ -37,49 +39,6 @@ const LOWEST = -8;
 const WORKING_DISTANCE = 24;
 const WISPS = 380;
 const SMALLEST_AIR = 9;
-
-const minus = (a, b) => add(a, b, -1);
-const dot = (a, b) => a.reduce((sum, value, index) => sum + value * b[index], 0);
-const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const unit = (a) => a.map((value) => value / (Math.hypot(...a) || 1));
-const limit = (value, low, high) => Math.min(high, Math.max(low, value));
-
-function arrowMesh(axis) {
-  const steps = 16;
-  const point = (radius, along, step) => {
-    const angle = (step / steps) * Math.PI * 2;
-    const spot = [along, radius * Math.cos(angle), radius * Math.sin(angle)];
-    return [0, 1, 2].map((index) => spot[(index - axis + 3) % 3]);
-  };
-  const rings = [[0, 0.16], [0.009, 0.16], [0.009, 0.86], [0.032, 0.86], [0, 1]];
-  const numbers = [];
-  rings.slice(1).forEach(([radius, along], level) => {
-    for (let step = 0; step < steps; step++) {
-      const [a, b] = [point(...rings[level], step), point(...rings[level], step + 1)];
-      const [c, d] = [point(radius, along, step + 1), point(radius, along, step)];
-      [a, b, c, a, c, d].forEach((spot) => numbers.push(...spot, 0, 0, 1, 0));
-    }
-  });
-  return numbers;
-}
-
-function discMesh() {
-  const numbers = [];
-  for (let step = 0; step < 48; step++) {
-    const [a, b] = [step, step + 1].map((index) => (index / 48) * Math.PI * 2);
-    [[0, 0], [Math.cos(a), Math.sin(a)], [Math.cos(b), Math.sin(b)]].forEach(([x, y]) => numbers.push(x, y, 0, 0, 0, 1, 0));
-  }
-  return numbers;
-}
-
-function wallMesh() {
-  const numbers = [];
-  for (let step = 0; step < 48; step++) {
-    const [[ax, ay], [bx, by]] = [step, step + 1].map((index) => [Math.cos((index / 48) * Math.PI * 2), Math.sin((index / 48) * Math.PI * 2)]);
-    [[ax, ay, -1], [bx, by, -1], [bx, by, 1], [ax, ay, -1], [bx, by, 1], [ax, ay, 1]].forEach((spot) => numbers.push(...spot, 0, 0, 1, 0));
-  }
-  return numbers;
-}
 
 export function createViewport(canvas, labels, actions) {
   const renderer = createRenderer(canvas);
