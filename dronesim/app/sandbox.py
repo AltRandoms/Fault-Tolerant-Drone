@@ -122,7 +122,10 @@ def ground_of(values):
 
 
 def describe_ground(values):
-    ground = ground_of(cleaned(values))
+    return describe_land(ground_of(cleaned(values)))
+
+
+def describe_land(ground):
     heights = [] if ground.flat else [round(1000 * height) for row in ground.rows for height in row]
     return {"heights": heights, "gap": GAP, "reach": REACH, "steepest": MAX_TILT, "gentle": ground.gentle_share(MAX_TILT)}
 

@@ -1,4 +1,5 @@
 import { createFields, make } from "/panels/fields.js";
+import { createFilm } from "/panels/film.js";
 import { createFeed, createGraph } from "/panels/graph.js";
 import { ICONS } from "/panels/icons.js";
 import { calm, recall, remember } from "/panels/layout.js";
@@ -15,10 +16,10 @@ const PILOTS = [
   { key: "failures", name: "Failures policy", about: "Practiced failures. Not told that a motor failed" },
 ].map((pilot, index) => ({ ...pilot, index, color: `pilot-${index}` }));
 const HELP = {
-  Result: "Recovered: within 5 m of its area at the end, on three motors. Landed: a soft landing on two",
+  Result: "Recovered: within 5 m of its area at the end. Landed: a soft landing",
   Areas: "Areas reached before a motor broke",
   Time: "Time to reach all four areas",
-  "Off by": "Distance from its area now",
+  "Off by": "Distance from its area. Sideways only once it is down",
 };
 const CHANNELS = {
   Height: { unit: "m", low: 0, span: 10 },
@@ -33,12 +34,15 @@ const SIZE = 5;
 const WINDOW = 10;
 const READ_EVERY = 80;
 const KEPT = 12;
+const ROOM = 420;
 const RETRY_AFTER = 2000;
 const SLOW = 250;
+const SAID = 2600;
+const WISHES = ["seed", "failure", "wind", "ground"];
 const GONE = "The app has stopped. Start app.py again and this page will reconnect by itself.";
 const pause = (time) => new Promise((resolve) => setTimeout(resolve, time));
 
-export function createCompare({ page, play, stop, pace, dice, last, solo, follow, chase, overview, list, everyone, table, readout, sheet, status, lamp, clock: counter, feed: bar, graph }, { viewport, showPath, nameWorld }) {
+export function createCompare({ page, play, stop, pace, dice, last, solo, follow, chase, overview, keepIt, film: filmIt, scenes, list, everyone, table, readout, sheet, status, lamp, clock: counter, feed: bar, graph }, { viewport, showPath, nameWorld, makeRoom }) {
   const saved = recall(SAVED);
   const colors = PILOTS.map(({ color }) => rgb(color));
   const hidden = new Set(Array.isArray(saved.hidden) ? saved.hidden.filter((index) => PILOTS[index]) : []);
@@ -56,6 +60,10 @@ export function createCompare({ page, play, stop, pace, dice, last, solo, follow
   let clock = 0;
   let playing = false;
   let cued = false;
+  let ahead = null;
+  let kept = [];
+  let notice = "";
+  let noticed = 0;
   let opened = false;
   let working = false;
   let problem = "";
@@ -72,7 +80,10 @@ export function createCompare({ page, play, stop, pace, dice, last, solo, follow
   const ready = (index) => Boolean(pilotOf(index)?.ready);
   const visible = (index) => ready(index) && !hidden.has(index);
   const end = () => length;
-  const keyOf = (wish) => JSON.stringify(wish);
+  const over = () => Boolean(replay) && clock > 0 && clock >= end();
+  const wholeView = () => { const [left, top, wide, high] = viewport.seen; return [0, top, left + wide, high]; };
+  const keyOf = (wish) => JSON.stringify(wish && WISHES.map((name) => wish[name]));
+  const film = createFilm(scenes, wholeView, () => marks());
   const keep = () => remember(SAVED, { ...world, hidden: [...hidden], size: view.size });
   const anySeed = () => Math.floor(Math.random() * (about.seed.high + 1));
 
@@ -88,10 +99,11 @@ export function createCompare({ page, play, stop, pace, dice, last, solo, follow
   });
   list.replaceChildren(...rows.map(({ branch }) => branch));
 
-  const cells = PILOTS.map(({ name, color }) => {
+  const cells = PILOTS.map(({ name, index, color }) => {
     const [result, areas, time, away] = [make("td", {}), make("td", {}), make("td", {}), make("td", {})];
     const line = make("tr", {}, make("th", { scope: "row" }, make("i", { className: "dot" }), name), result, areas, time, away);
     line.style.setProperty("--tone", `var(--${color})`);
+    line.onclick = () => pick(view.picked === index ? null : index);
     return { line, result, areas, time, away };
   });
   const heads = Object.entries(HELP).map(([textContent, tip]) => {
@@ -101,21 +113,102 @@ export function createCompare({ page, play, stop, pace, dice, last, solo, follow
   });
   table.replaceChildren(make("thead", {}, make("tr", {}, make("th", { scope: "col" }, make("span", { className: "unseen", textContent: "Pilot" })), ...heads)), make("tbody", {}, ...cells.map(({ line }) => line)));
 
+  const saves = make("div", { className: "saves" });
+  const shelf = make("details", { open: true, hidden: true }, make("summary", { innerHTML: ICONS.down }, "Saved flights"), saves);
+
+  function showShelf() {
+    shelf.hidden = !kept.length;
+    saves.replaceChildren(...kept.map(({ name, seed, lost, kind, when }) => {
+      const about = `${lost.length ? `${lost.length} ${lost.length > 1 ? "motors" : "motor"}` : "No failure"}, ${kind.toLowerCase()}`;
+      const open = make("button", { type: "button", className: "item", onclick: () => openSaved(name) }, make("span", { className: "text", textContent: `Seed ${seed}` }), make("small", { textContent: about }));
+      open.dataset.tip = `Saved ${new Date(when).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}`;
+      open.setAttribute("aria-pressed", flown?.saved === name);
+      const remove = make("button", { type: "button", className: "icon small", innerHTML: ICONS.close, onclick: () => {
+        if (remove.dataset.sure) { askShelf({ remove: name }, "Removed"); return; }
+        remove.dataset.sure = "yes";
+        remove.textContent = "Remove?";
+        remove.className = "sure";
+        setTimeout(() => { if (remove.isConnected) showShelf(); }, SAID);
+      } });
+      remove.setAttribute("aria-label", `Remove the saved flight with seed ${seed}`);
+      remove.dataset.tip = "Remove";
+      return make("div", { className: "branch pilot" }, open, remove);
+    }));
+  }
+
+  function say(text) {
+    notice = text;
+    clearTimeout(noticed);
+    noticed = setTimeout(() => { notice = ""; words(); }, SAID);
+    words();
+  }
+
+  async function askShelf(wish = null, done = "") {
+    try {
+      const response = await fetch("/compare/saved", wish ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(wish) } : {}).catch(() => { throw new Error(GONE); });
+      const answer = await response.json();
+      if (!response.ok) throw new Error(answer.error);
+      kept = answer;
+      if (flown?.saved && !kept.some(({ name }) => name === flown.saved)) flown.saved = null;
+      if (done) say(done);
+    } catch (failed) { if (wish) say(failed.message); }
+    showShelf();
+    marks();
+  }
+
+  async function openSaved(name) {
+    try {
+      const response = await fetch(`/compare/saved/${name}`).catch(() => { throw new Error(GONE); });
+      const answer = await response.json();
+      if (!response.ok) throw new Error(answer.error);
+      if (flown) past = [...past.slice(-49), flown.wish];
+      world = { ...usual(), ...answer.wish };
+      answers.set(keyOf(world), { ...answer, wish: { ...world }, saved: name });
+      nameWorld(`Seed ${world.seed}`);
+      problem = "";
+      keep();
+      cued = playing || over();
+      show();
+    } catch (failed) { say(failed.message); }
+  }
+
+  const isKept = () => Boolean(flown) && kept.some(({ tag }) => tag === flown.tag);
+
+  function keepFlight() {
+    if (!flown) return;
+    if (isKept()) say("Already saved");
+    else askShelf({ save: flown.tag }, "Flight saved");
+  }
+
+  function takeFilm() {
+    if (film.on) { film.stop(); setPlaying(false); return; }
+    if (!replay) return;
+    if (!film.able) { say("This browser can't record video"); return; }
+    moveTo(0);
+    try { film.start(`drone-seed-${flown.wish.seed}`); } catch { say("The recording didn't start"); return; }
+    setPlaying(true);
+  }
+
   function buildSheet() {
     const fold = (name, ...lines) => make("details", { open: true }, make("summary", { innerHTML: ICONS.down }, name), ...lines);
     const seed = kit.number({ ...about.seed, get: () => world.seed, set: (value, dragging) => change({ seed: value }, dragging) });
     const wind = kit.number({ ...about.wind, get: () => world.wind, set: (value, dragging) => change({ wind: value }, dragging) });
-    const failure = make("select", { id: "compare-failure", onchange: () => change({ failure: failure.value }) }, ...about.failures.map((name) => make("option", { value: name, textContent: name })));
+    const choice = (key, options) => {
+      const box = make("select", { id: `compare-${key}`, onchange: () => change({ [key]: box.value }) }, ...options.map((name) => make("option", { value: name, textContent: name })));
+      kit.watch(() => { box.value = world[key]; });
+      return kit.row(key === "failure" ? "Failure" : "Terrain", box, { target: box, help: key === "failure" ? "Which motors break" : "The learned pilots only practiced on flat ground", back: { text: options[0], needed: () => world[key] !== options[0], run: () => change({ [key]: options[0] }) } });
+    };
     const size = kit.number({ ...SIZES, get: () => view.size, set: (value) => { view.size = value; keep(); kit.refresh(); viewport.refresh(); } });
-    kit.watch(() => { failure.value = world.failure; });
     sheet.replaceChildren(
       fold("World",
         kit.row("Seed", seed.box, { target: seed.input, help: "The same number always makes the same world" }),
-        kit.row("Failure", failure, { target: failure, help: "Which motors break", back: { text: about.failures[0], needed: () => world.failure !== about.failures[0], run: () => change({ failure: about.failures[0] }) } }),
+        choice("failure", about.failures),
+        choice("ground", about.grounds),
         kit.row("Wind", wind.box, { target: wind.input, help: "The policies only practiced in 1.5 m/s", back: { text: `${about.wind.usual} m/s`, needed: () => world.wind !== about.wind.usual, run: () => change({ wind: about.wind.usual }) } })),
       fold("Watch",
         kit.row("Camera", kit.choice("Camera", [["Free", "free"], ["Follow", "follow"], ["Chase", "chase"]], () => (view.chase ? "chase" : view.follow ? "follow" : "free"), (way) => setView({ follow: way !== "free", chase: way === "chase" }))),
         kit.row("Drawn size", size.box, { target: size.input, help: "Picture only", back: { text: String(SIZE), needed: () => view.size !== SIZE, run: () => { view.size = SIZE; keep(); kit.refresh(); viewport.refresh(); } } })),
+      shelf,
     );
     kit.refresh();
   }
@@ -128,7 +221,9 @@ export function createCompare({ page, play, stop, pace, dice, last, solo, follow
 
   function fly() {
     if (!world) return;
-    const same = flown && keyOf(flown.wish) === keyOf(world);
+    const same = flown && !flown.saved && keyOf(flown.wish) === keyOf(world);
+    if (flown?.saved) answers.delete(keyOf(flown.wish));
+    if (ahead && ahead.key !== keyOf(world)) ahead.stop.abort();
     keep();
     nameWorld(`Seed ${world.seed}`);
     kit.refresh();
@@ -136,7 +231,7 @@ export function createCompare({ page, play, stop, pace, dice, last, solo, follow
     problem = "";
     if (same) { words(); return; }
     if (flown && keyOf(past.at(-1)) !== keyOf(flown.wish)) past = [...past.slice(-49), flown.wish];
-    cued = true;
+    cued ||= playing || over();
     show();
     work();
   }
@@ -168,8 +263,8 @@ export function createCompare({ page, play, stop, pace, dice, last, solo, follow
     return known(next) ? null : next;
   }
 
-  async function ask(wish) {
-    const response = await fetch("/compare", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(wish) }).catch(() => { throw new Error(GONE); });
+  async function ask(wish, stop) {
+    const response = await fetch("/compare", { method: "POST", signal: stop?.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(stop ? { ...wish, early: true } : wish) }).catch(() => { throw new Error(GONE); });
     const answer = await response.json().catch(() => { throw new Error(GONE); });
     if (!response.ok) throw new Error(answer.error);
     return { ...answer, wish };
@@ -179,14 +274,17 @@ export function createCompare({ page, play, stop, pace, dice, last, solo, follow
     if (working) return;
     working = true;
     for (let wish = needed(); wish; wish = needed()) {
+      const stop = keyOf(wish) === keyOf(world) ? null : new AbortController();
+      ahead = stop && { key: keyOf(wish), stop };
       const slow = setTimeout(() => { waiting = true; words(); }, SLOW);
       try {
-        const answer = await ask(wish);
+        const answer = await ask(wish, stop);
         answers.set(keyOf(wish), answer);
         if (answers.size > KEPT) answers.delete([...answers.keys()].find((key) => key !== keyOf(world)));
         problem = "";
       } catch (failed) {
-        if (failed.message === GONE) {
+        if (stop?.signal.aborted) problem = "";
+        else if (failed.message === GONE) {
           problem = GONE;
           words();
           await pause(RETRY_AFTER);
@@ -203,9 +301,12 @@ export function createCompare({ page, play, stop, pace, dice, last, solo, follow
     const answer = answers.get(keyOf(world));
     problem ||= refused.get(keyOf(world)) || "";
     if (!answer || answer === flown) { words(); return; }
+    if (flown && answer.tag === flown.tag) { flown.saved = answer.saved; cued = false; showShelf(); refresh(); return; }
+    if (film.on) film.stop();
     flown = answer;
+    viewport.shape(flown.ground, "compare");
     const bytes = Uint8Array.from(atob(answer.frames), (letter) => letter.charCodeAt(0));
-    replay = createReplay(bytes.buffer, about.replay);
+    replay = createReplay(bytes.buffer, about.replay, (x, y) => viewport.groundAt(x, y, "compare"));
     const endings = Object.values(answer.pilots).filter(({ ready }) => ready).map(({ ended }) => ended ?? Infinity);
     length = Math.min(about.replay.seconds, Math.ceil(Math.max(...endings)) + 1);
     trails = [];
@@ -214,6 +315,7 @@ export function createCompare({ page, play, stop, pace, dice, last, solo, follow
     if (view.picked !== null && !visible(view.picked)) Object.assign(view, { picked: null, follow: false, chase: false });
     setPlaying(cued && opened && !calm());
     cued = false;
+    showShelf();
     refresh();
   }
 
@@ -221,6 +323,7 @@ export function createCompare({ page, play, stop, pace, dice, last, solo, follow
     marks();
     words();
     readings();
+    if (opened) makeRoom();
     draw();
     viewport.refresh();
   }
@@ -287,26 +390,32 @@ export function createCompare({ page, play, stop, pace, dice, last, solo, follow
       eye.dataset.tip = on ? "Hide" : "Show";
       item.dataset.tip = pilot?.round ? `${tip}. Round ${pilot.round}${pilot.passed ? "" : ", not passed yet"}` : tip;
       cells[index].line.hidden = Boolean(flown) && !on;
+      cells[index].line.classList.toggle("lit", view.picked === index);
     });
     table.parentElement.hidden = Boolean(flown) && !PILOTS.some(({ index }) => visible(index));
     everyone.hidden = !flown || PILOTS.every(({ index }) => visible(index) || !ready(index));
     solo.setAttribute("aria-pressed", PILOTS.filter(({ index }) => visible(index)).length === 1);
     follow.setAttribute("aria-pressed", view.follow);
     chase.setAttribute("aria-pressed", view.chase);
+    keepIt.disabled = filmIt.disabled = !flown;
+    keepIt.setAttribute("aria-pressed", isKept());
+    filmIt.setAttribute("aria-pressed", film.on);
+    filmIt.classList.toggle("filming", film.on);
+    filmIt.dataset.tip = film.on ? "Stop and save the video" : "Record a video from the start";
     kit.refresh();
   }
 
   function worldWords() {
-    const { lost, breaksAt } = flown;
-    if (!lost.length) return "No failure";
+    const { lost, breaksAt, kind } = flown;
+    if (!lost.length) return `${kind}, no failure`;
     const names = lost.map((motor) => MOTOR_NAMES[motor]);
     const [first, ...others] = names;
-    return `${[first, ...others.map((name) => name.toLowerCase())].join(" and ")} ${lost.length > 1 ? "break" : "breaks"} at ${breaksAt.toFixed(1)} s`;
+    return `${kind}, ${[first, ...others].map((name) => name.toLowerCase()).join(" and ")} ${lost.length > 1 ? "break" : "breaks"} at ${breaksAt.toFixed(1)} s`;
   }
 
   function words() {
     const pending = Boolean(world) && !answers.has(keyOf(world));
-    status.textContent = status.dataset.tip = problem || (pending ? (waiting || !flown ? "Calculating" : status.textContent) : flown ? worldWords() : "");
+    status.textContent = status.dataset.tip = problem || notice || (pending ? (waiting || !flown ? "Calculating" : status.textContent) : flown ? worldWords() : "");
     lamp.className = `lamp ${problem ? "crashed" : pending ? "flying" : ""}`;
     play.disabled = stop.disabled = !replay;
     stop.disabled ||= clock === 0;
@@ -323,12 +432,18 @@ export function createCompare({ page, play, stop, pace, dice, last, solo, follow
     readAt = now;
     counter.textContent = `${clock.toFixed(2)} / ${end().toFixed(0)} s`;
     stop.disabled = !replay || clock === 0;
-    reading.show(view.picked === null || !replay ? null : PILOTS[view.picked].name, view.picked === null ? null : replay?.facts(view.picked, clock));
+    const chosen = view.picked === null || !replay ? null : pilotOf(view.picked);
+    const moment = (values) => values[Math.min(values.length - 1, Math.floor(clock / about.replay.frame + 1e-6))];
+    const at = (table) => table && Object.fromEntries(Object.entries(table).map(([name, values]) => [name, moment(values)]));
+    reading.show(chosen && PILOTS[view.picked].name, chosen && replay.facts(view.picked, clock), chosen?.senses ? { senses: at(chosen.senses), matters: at(chosen.matters) } : null, chosen?.asked.map(moment));
     PILOTS.forEach(({ index }) => {
       const pilot = pilotOf(index);
       const { result, areas, time, away } = cells[index];
       const said = outcomeOf(pilot);
+      const ending = said === pilot?.outcome;
       result.textContent = said;
+      if (ending && pilot.problems.length) result.dataset.tip = `${pilot.problems[0][0].toUpperCase()}${pilot.problems.join(", ").slice(1)}`;
+      else delete result.dataset.tip;
       result.className = { Recovered: "good", Landed: "good", Finished: "good", Crashed: "bad", "Left the arena": "bad" }[said] || "";
       rows[index].note.textContent = said === "–" ? "" : said;
       rows[index].note.classList.toggle("spare", Boolean(pilot?.ready));
@@ -336,7 +451,7 @@ export function createCompare({ page, play, stop, pace, dice, last, solo, follow
       const series = pilot?.series.Distance;
       areas.textContent = pilot?.ready ? `${reached.length} / ${flown.areas.length}` : "–";
       time.textContent = pilot?.ready && reached.length === flown.areas.length ? `${reached.at(-1).toFixed(1)} s` : "–";
-      away.textContent = series ? `${series[Math.min(series.length - 1, Math.floor(clock / about.replay.frame + 1e-6))].toFixed(1)} m` : "–";
+      away.textContent = series ? `${(ending ? pilot.away : moment(series)).toFixed(1)} m` : "–";
     });
     graph.setAttribute("aria-valuemax", end().toFixed(1));
     graph.setAttribute("aria-valuenow", clock.toFixed(2));
@@ -393,6 +508,8 @@ export function createCompare({ page, play, stop, pace, dice, last, solo, follow
     pace.selectedIndex = Math.max(0, Math.min(pace.options.length - 1, pace.selectedIndex + way));
   }
 
+  const usual = () => ({ seed: 0, failure: about.failures[0], wind: about.wind.usual, ground: about.grounds[0] });
+
   async function learn() {
     for (;;) {
       try {
@@ -413,11 +530,15 @@ export function createCompare({ page, play, stop, pace, dice, last, solo, follow
       seed: Number.isInteger(saved.seed) && within(saved.seed, about.seed) ? saved.seed : anySeed(),
       failure: about.failures.includes(saved.failure) ? saved.failure : about.failures[0],
       wind: within(saved.wind, about.wind) ? saved.wind : about.wind.usual,
+      ground: about.grounds.includes(saved.ground) ? saved.ground : about.grounds[0],
     };
     buildSheet();
+    askShelf();
     fly();
   }
 
+  keepIt.onclick = keepFlight;
+  filmIt.onclick = takeFilm;
   play.onclick = togglePlay;
   stop.onclick = () => moveTo(0);
   dice.onclick = newWorld;
@@ -427,21 +548,30 @@ export function createCompare({ page, play, stop, pace, dice, last, solo, follow
   follow.onclick = () => setView({ follow: !view.follow });
   chase.onclick = () => setView({ chase: !view.chase });
   overview.onclick = () => { pick(null); viewport.wholeCrowd(); };
-  document.addEventListener("visibilitychange", () => { if (opened && world && !document.hidden) work(); });
+  document.addEventListener("visibilitychange", () => {
+    film.hold(document.hidden);
+    if (opened && world && !document.hidden) work();
+  });
   marks();
   readings();
   words();
 
   return {
     get lanes() { return feed.shown.length; },
+    beside(wide) {
+      const card = view.follow ? table.parentElement.parentElement.getBoundingClientRect().right : 0;
+      return wide - card > ROOM ? card : 0;
+    },
     draw,
     enter() {
       opened = true;
       if (!about) begin();
-      else { answers.clear(); refused.clear(); if (flown) answers.set(keyOf(flown.wish), flown); work(); }
+      else { answers.clear(); refused.clear(); if (flown?.saved) answers.set(keyOf(flown.wish), flown); askShelf(); work(); }
       refresh();
     },
-    leave() { opened = false; setPlaying(false); },
+    leave() { opened = false; film.stop(); setPlaying(false); },
+    keepFlight,
+    takeFilm,
     watch: { get: () => view, set: setView, showAll: () => overview.click(), solo: { get: () => PILOTS.filter(({ index }) => visible(index)).length === 1, flip: () => solo.click() } },
     keys: {
       " ": togglePlay,
@@ -449,6 +579,8 @@ export function createCompare({ page, play, stop, pace, dice, last, solo, follow
       d: newWorld,
       b: lastWorld,
       ...Object.fromEntries(PILOTS.map(({ index }) => [index + 1, () => toggle(index)])),
+      k: keepFlight,
+      m: takeFilm,
       i: () => solo.click(),
       c: () => follow.click(),
       v: () => chase.click(),
@@ -484,14 +616,19 @@ export function createCompare({ page, play, stop, pace, dice, last, solo, follow
     colors,
     poses() {
       if (!replay) return [];
-      return replay.poses(clock, colors, view.size).map((pose, index) => ({ ...pose, goal: null, name: PILOTS[index].name, word: pilotOf(index).outcome?.toLowerCase(), size: visible(index) ? pose.size : 0 }));
+      return replay.poses(clock, colors, view.size).map((pose, index) => ({ ...pose, goal: null, tag: tone(PILOTS[index].color), name: PILOTS[index].name, word: pilotOf(index).outcome?.toLowerCase(), size: visible(index) ? pose.size : 0 }));
+    },
+    filmed() {
+      if (!film.on || !flown) return;
+      film.frame(`Seed ${flown.wish.seed}   ${clock.toFixed(1)} s`, PILOTS.filter(({ index }) => visible(index)).map(({ index, name, color }) => ({ color: tone(color), text: `${name}   ${outcomeOf(pilotOf(index)).replace("–", "")}` })));
     },
     tick(now) {
       const passed = Math.min((now - before) / 1000, 0.1);
       before = now;
+      if (film.on) { viewport.refresh(); film.hold(!playing && clock < end()); }
       if (!playing || viewport.where !== "compare" || viewport.travelling) return;
       clock = Math.min(end(), clock + passed * Number(pace.value));
-      if (clock >= end()) setPlaying(false);
+      if (clock >= end()) { setPlaying(false); if (film.on) film.finish(); }
       if (now - readAt > READ_EVERY || !playing) readings(now);
       draw();
     },

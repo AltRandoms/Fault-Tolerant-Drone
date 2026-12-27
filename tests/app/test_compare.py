@@ -1,15 +1,18 @@
 import base64
 import json
+import threading
+import time
 
 import numpy as np
 import pytest
 import torch
 
 from dronesim.app import compare
+from dronesim.app.server import FlightDesk
 from dronesim.app.trainer import Trainer
 from dronesim.compare import policy
 from dronesim.compare.flights import FRAMES, REPLAY, fly
-from dronesim.compare.worlds import FIRST_WIND, LAST_SEED, HeldRoute, make_world
+from dronesim.compare.worlds import FIRST_WIND, GROUNDS, LAST_SEED, HeldRoute, make_world
 from dronesim.engine.drone import Start
 from dronesim.engine.quick_drone import fly_quick
 from dronesim.spotter.flights import TYPICAL
@@ -141,3 +144,98 @@ def test_the_newest_tested_policy_flies_when_none_has_passed(tmp_path):
         (folder / f"round-{number:04d}.pt").write_bytes(b"")
     best = Trainer(tmp_path).best_policy("failures")
     assert best is not None and best[0].name == "round-0100.pt" and best[1] is False
+
+
+def test_terrain_changes_the_ground_and_nothing_else():
+    flat, hills = make_world(7, "One motor", 1.5, "Flat"), make_world(7, "One motor", 1.5, "Hills")
+    assert flat.ground.flat and not hills.ground.flat
+    assert (flat.start, flat.areas, flat.failure, flat.wind) == (hills.start, hills.areas, hills.failure, hills.wind)
+    assert {make_world(seed).ground.kind for seed in range(100)} == set(GROUNDS) - {"Any"}
+
+
+def test_everything_starts_well_above_the_terrain():
+    for seed in range(60):
+        world = make_world(seed)
+        assert all(height - world.ground.height_at(side, ahead) > 5 for side, ahead, height in (world.start, *world.areas))
+
+
+def test_a_landing_on_a_hill_ends_at_the_ground():
+    world = make_world(2, "Two motors", 1.5, "Hills")
+    flight = fly(world, 2, "recovery")
+    assert flight["ended"] is not None and flight["series"]["Height"][-1] < 0.3
+    assert bool(flight["problems"]) == (flight["outcome"] == "Crashed")
+
+
+def test_a_policy_shows_what_it_senses(saved):
+    flight = fly(make_world(5, "None"), 5, "targets", policy.read_weights(saved))
+    frames = len(flight["series"]["Height"])
+    assert flight["senses"].keys() == flight["matters"].keys() and len(flight["senses"]) == 7
+    assert all(len(values) == frames for table in (flight["senses"], flight["matters"]) for values in table.values())
+    assert flight["senses"]["Height"][:20] == pytest.approx(flight["series"]["Height"][:20], abs=0.5)
+    assert all(0 <= share <= 1 for values in flight["matters"].values() for share in values)
+    assert len(flight["asked"]) == 4 and all(len(row) == frames for row in flight["asked"])
+    assert "senses" not in fly(make_world(5, "None"), 5, "ordinary")
+
+
+def test_a_sense_the_network_ignores_has_no_influence(saved):
+    weights = [(weight.copy(), bias) for weight, bias in policy.read_weights(saved)]
+    weights[0][0][:, -1] = 0
+    pilot = policy.PolicyPilot(weights, HeldRoute(make_world(5, "None")), 5)
+    fly_quick(TYPICAL, Start((0.0, 0.0, 10.0)), pilot.steer, 0.5)
+    changes = pilot.influence()
+    assert changes["Height"].max() == 0 and changes["Speed"].max() > 0
+
+
+def test_flights_are_saved_opened_and_removed(tmp_path):
+    shelf = compare.Shelf(tmp_path)
+    body = compare.run({"seed": 4, "failure": "Two motors", "ground": "Mixed"}, dict.fromkeys(compare.TRAINED))
+    tag = json.loads(body)["tag"]
+    shelf.save(tag, [b"{}", body])
+    shelf.save(tag, [body])
+    [flight] = shelf.flights()
+    assert flight["seed"] == 4 and len(flight["lost"]) == 2 and flight["kind"] == "Mixed"
+    assert shelf.read(flight["name"]) == body
+    shelf.remove(flight["name"])
+    assert shelf.flights() == []
+    with pytest.raises(ValueError):
+        shelf.save(tag, [])
+
+
+@pytest.mark.parametrize("name", ["../secret", "..\\secret", "/etc/passwd", "", None, 4, "20261226-000000-4--flat-0123456789abcdef/../x"])
+def test_only_saved_flights_can_be_opened_or_removed(name, tmp_path):
+    shelf = compare.Shelf(tmp_path)
+    for touch in (shelf.read, shelf.remove):
+        with pytest.raises(ValueError):
+            touch(name)
+
+
+def test_an_early_world_steps_aside_for_the_wanted_one():
+    desk = None
+    started = threading.Event()
+
+    def make(value):
+        started.set()
+        for _ in range(200):
+            if desk.unwanted():
+                raise compare.Interrupted("later")
+            time.sleep(0.01)
+            if value == "wanted":
+                return value
+        return value
+
+    desk = FlightDesk(make)
+    stopped = []
+
+    def early():
+        try:
+            desk.run("early", early=True)
+        except compare.Interrupted:
+            stopped.append(True)
+
+    thread = threading.Thread(target=early)
+    thread.start()
+    started.wait(5)
+    begun = time.perf_counter()
+    assert desk.run("wanted") == "wanted"
+    thread.join(5)
+    assert stopped and time.perf_counter() - begun < 1

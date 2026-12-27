@@ -290,10 +290,10 @@ const train = createTrain({
 });
 const compare = createCompare({
   page: element("compare"), play: element("compare-play"), stop: element("compare-stop"), pace: element("compare-pace"), dice: element("compare-dice"), last: element("compare-last"),
-  solo: element("compare-solo"), follow: element("compare-follow"), chase: element("compare-chase"), overview: element("compare-overview"), list: element("pilots"), everyone: element("compare-everyone"),
+  solo: element("compare-solo"), follow: element("compare-follow"), chase: element("compare-chase"), overview: element("compare-overview"), keepIt: element("compare-save"), film: element("compare-film"), scenes: [element("scene"), element("labels")], list: element("pilots"), everyone: element("compare-everyone"),
   table: element("compare-table"), readout: element("compare-drone"), sheet: element("compare-fields"), status: element("compare-status"), lamp: element("compare-lamp"), clock: element("compare-clock"),
   feed: element("compare-feed"), graph: element("compare-graph"),
-}, { viewport, showPath: () => effects.path, nameWorld: (name) => menu.title("compare", name) });
+}, { viewport, showPath: () => effects.path, nameWorld: (name) => menu.title("compare", name), makeRoom: () => { if (sections.open === "compare") viewport.cover(hiddenBy("compare")); } });
 const sections = createSections({
   menu: element("home"), toolbar: element("toolbar"), switcher: element("modes"), thumb: element("thumb"),
   pages: { menu: element("home"), sandbox: element("sandbox"), train: element("train"), compare: element("compare") },
@@ -322,6 +322,8 @@ const menu = createMenu({ root: element("menu"), button: element("menu-button"),
     { label: "Zoom to the selection", keys: "F", run: () => viewport.focus(), only: "sandbox" },
     { label: "Show every drone", keys: "Home", run: () => train.watch.showAll(), only: "train" },
     { label: "Show the whole arena", keys: "Home", run: () => compare.watch.showAll(), only: "compare" },
+    { label: "Save this flight", keys: "K", run: () => compare.keepFlight(), only: "compare" },
+    { label: "Record a video", keys: "M", run: () => compare.takeFilm(), only: "compare" },
   ],
   switches: {
     view: [
@@ -673,6 +675,7 @@ function tick(now) {
   train.tick(now);
   compare.tick(now);
   viewport.paint();
+  compare.filmed();
   requestAnimationFrame(tick);
 }
 
@@ -776,7 +779,7 @@ document.addEventListener("keydown", (event) => {
 function hiddenBy(section) {
   const top = element("toolbar").offsetHeight;
   if (section === "menu") return innerWidth <= 860 ? [0, 0, 0, innerHeight * 0.56] : [Math.min(570, innerWidth * 0.44), 0, 0, 0];
-  return [0, top, hiddenEdges.right, hiddenEdges.bottom];
+  return [section === "compare" ? compare.beside(element("work").clientWidth - hiddenEdges.right) : 0, top, hiddenEdges.right, hiddenEdges.bottom];
 }
 
 function arrange({ right, bottom, glide }) {

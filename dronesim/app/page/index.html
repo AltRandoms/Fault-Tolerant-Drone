@@ -58,7 +58,11 @@
 <button id="follow" class="icon extra" data-icon="follow" data-tip="Keep the camera with the drone" data-keys="C" aria-label="Keep the camera with the drone"></button>
 <button id="overview" class="icon extra" data-icon="overview" data-tip="Show the whole flight" data-keys="Home" aria-label="Show the whole flight"></button>
 </div>
-<div class="cluster" data-for="compare" role="group" aria-label="View" hidden>
+<div id="compare-keep" class="cluster" data-for="compare" role="group" aria-label="Keep" hidden>
+<button id="compare-save" class="icon extra" data-icon="save" data-tip="Save this flight" data-keys="K" aria-label="Save this flight" disabled></button>
+<button id="compare-film" class="icon extra" data-icon="film" data-tip="Record a video from the start" data-keys="M" aria-label="Record a video" disabled></button>
+</div>
+<div id="compare-views" class="cluster" data-for="compare" role="group" aria-label="View" hidden>
 <button id="compare-solo" class="icon extra" data-icon="solo" data-tip="Show only one pilot" data-keys="I" aria-label="Show only one pilot"></button>
 <button id="compare-follow" class="icon extra" data-icon="follow" data-tip="Keep the camera with one pilot" data-keys="C" aria-label="Keep the camera with one pilot"></button>
 <button id="compare-chase" class="icon extra" data-icon="chase" data-tip="Chase one pilot from behind" data-keys="V" aria-label="Chase one pilot from behind"></button>
@@ -248,6 +252,8 @@
 <dt><kbd>B</kbd></dt><dd>Back to the last world</dd>
 <dt><kbd>1</kbd>–<kbd>4</kbd></dt><dd>Show or hide a pilot</dd>
 <dt><kbd>I</kbd></dt><dd>Show only one pilot</dd>
+<dt><kbd>K</kbd></dt><dd>Save this flight</dd>
+<dt><kbd>M</kbd></dt><dd>Record a video, or stop and save it</dd>
 <dt><kbd>Space</kbd></dt><dd>Play or pause</dd>
 <dt><kbd>R</kbd></dt><dd>Replay from the start</dd>
 <dt><kbd>←</kbd><kbd>→</kbd></dt><dd>Step. Shift steps 1 s</dd>

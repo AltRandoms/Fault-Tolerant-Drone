@@ -56,20 +56,38 @@ class FlightDesk:
         self.make, self.size = make, size
         self.lock = threading.Lock()
         self.finished = OrderedDict()
+        self.counting = threading.Lock()
+        self.wanted, self.early = 0, False
 
-    def run(self, values, *others):
+    def run(self, values, *others, early=False):
         key = json.dumps([values, others], sort_keys=True, default=str)
+        self.count(0 if early else 1)
+        try:
+            with self.lock:
+                if key not in self.finished:
+                    self.early = early
+                    self.finished[key] = self.make(values, *others)
+                self.finished.move_to_end(key)
+                if len(self.finished) > self.size:
+                    self.finished.popitem(last=False)
+                return self.finished[key]
+        finally:
+            self.count(0 if early else -1)
+
+    def count(self, change):
+        with self.counting:
+            self.wanted += change
+
+    def unwanted(self):
+        return self.early and self.wanted > 0
+
+    def bodies(self):
         with self.lock:
-            if key not in self.finished:
-                self.finished[key] = self.make(values, *others)
-            self.finished.move_to_end(key)
-            if len(self.finished) > self.size:
-                self.finished.popitem(last=False)
-            return self.finished[key]
+            return list(self.finished.values())
 
 
 DESK = FlightDesk(lambda values: compact(sandbox.run(values)))
-WORLDS = FlightDesk(compare.run, 20)
+WORLDS = FlightDesk(lambda values, policies: compare.run(values, policies, WORLDS.unwanted), 20)
 
 
 class Server(ThreadingHTTPServer):
@@ -79,6 +97,7 @@ class Server(ThreadingHTTPServer):
 
     def __init__(self, address, runs):
         self.trainer = Trainer(runs)
+        self.shelf = compare.Shelf(runs)
         super().__init__(address, Handler)
         self.trainer.discard()
 
@@ -120,6 +139,10 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, SETTINGS)
         elif self.path == "/compare/about":
             self.reply(200, compare.ABOUT)
+        elif self.path == "/compare/saved":
+            self.reply(200, json.dumps(self.server.shelf.flights()).encode())
+        elif self.path.startswith("/compare/saved/"):
+            self.send_saved(self.path.removeprefix("/compare/saved/"))
         elif self.path == "/version":
             self.reply(200, json.dumps({"version": VERSION, "busy": trainer.working or trainer.measuring}).encode())
         elif self.path == "/training/about":
@@ -137,6 +160,20 @@ class Handler(BaseHTTPRequestHandler):
         same = self.headers.get("If-None-Match") == tag
         self.reply(304 if same else 200, b"" if same else body, kind, ETag=tag, Cache_Control="no-cache")
 
+    def send_saved(self, name):
+        try:
+            self.reply(200, self.server.shelf.read(name))
+        except (OSError, ValueError):
+            self.reply(404, b'{"error": "This saved flight is gone"}')
+
+    def keep_flight(self, wish):
+        shelf = self.server.shelf
+        if "remove" in wish:
+            shelf.remove(wish["remove"])
+        else:
+            shelf.save(wish["save"], WORLDS.bodies())
+        self.reply(200, json.dumps(shelf.flights()).encode())
+
     def send_flights(self, names):
         try:
             phase, run, number = names
@@ -147,7 +184,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
-            if self.path not in ("/run", "/ground", "/compare", "/training", "/quit") or self.headers.get("Content-Type") != "application/json":
+            if self.path not in ("/run", "/ground", "/compare", "/compare/saved", "/training", "/quit") or self.headers.get("Content-Type") != "application/json":
                 raise ValueError("Unknown request")
             length = int(self.headers.get("Content-Length", 0))
             if not 0 <= length <= LONGEST_REQUEST:
@@ -159,7 +196,10 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/run":
                 self.reply(200, DESK.run(wish))
             elif self.path == "/compare":
-                self.reply(200, WORLDS.run(wish, self.server.trainer.policies(compare.TRAINED)))
+                early = wish.pop("early", False) is True
+                self.reply(200, WORLDS.run(wish, self.server.trainer.policies(compare.TRAINED), early=early))
+            elif self.path == "/compare/saved":
+                self.keep_flight(wish)
             elif self.path == "/ground":
                 self.reply(200, json.dumps(sandbox.describe_ground(wish)).encode())
             else:

@@ -33,6 +33,7 @@ export function blendPose(from, to, share) {
     safe: to.safe,
     name: to.name,
     word: to.word,
+    tag: to.tag,
   };
 }
 

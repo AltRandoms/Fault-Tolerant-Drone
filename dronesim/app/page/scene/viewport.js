@@ -31,7 +31,8 @@ const CATCH_UP = 160;
 const CLOSE_UP = 16;
 const LONGEST_FRAME = 50;
 const IN_THE_WAY = 0.8;
-const BEHIND = { pitch: 0.24, distance: 13 };
+const BEHIND = { pitch: 0.26, sizes: 1.15, raised: 0.12 };
+const OVERHEAD = { pitch: 1.47, farther: 1.6, glide: 260 };
 const EDGE = 20;
 const GRAVITY = 9.81;
 const PIECE_LIFE = 6;
@@ -53,8 +54,9 @@ export function createViewport(canvas, labels, actions) {
   const disc = renderer.mesh(discMesh());
   const wall = renderer.mesh(wallMesh());
   const views = Object.fromEntries(Object.entries(actions.views).map(([name, view]) => [name, { ...view, middle: [...view.middle] }]));
-  let terrain = createTerrain();
-  let hills = null;
+  const FLAT = { terrain: createTerrain(), hills: null };
+  const lands = {};
+  let { terrain, hills } = FLAT;
   let tall = 1;
   let where = "sandbox";
   let camera = views[where];
@@ -76,8 +78,16 @@ export function createViewport(canvas, labels, actions) {
   const covered = { from: [0, 0, 0, 0], to: [0, 0, 0, 0], since: -GLIDE };
 
   const ground = (x, y) => tall * terrain.at(x, y);
-  const above = ([x, y, height, ...others]) => [x, y, height + ground(x, y), ...others];
-  const below = ([x, y, level, ...others]) => [x, y, level - ground(x, y), ...others];
+  const landOf = (place) => lands[place] || FLAT;
+  const above = ([x, y, height, ...others]) => [x, y, height + landOf("sandbox").terrain.at(x, y), ...others];
+  const below = ([x, y, level, ...others]) => [x, y, level - landOf("sandbox").terrain.at(x, y), ...others];
+
+  function layLand(share) {
+    const land = landOf(where);
+    if (!trip?.moves || trip.land === land) [{ terrain, hills }, tall] = [land, 1];
+    else if (share < 0.5) [{ terrain, hills }, tall] = [trip.land, trip.tall * (1 - smooth(share * 2))];
+    else [{ terrain, hills }, tall] = [land, smooth(share * 2 - 1)];
+  }
 
   function hidden() {
     if (trip?.moves) return trip.cover;
@@ -344,12 +354,13 @@ export function createViewport(canvas, labels, actions) {
   }
 
   function steerTo(view, time = STEER) {
-    steer = { from: { ...camera, middle: [...camera.middle] }, to: { ...view, middle: [...view.middle] }, since: performance.now(), time: calm() ? 0 : time };
+    steer = { from: { ...camera, distance: camera.distance / (trail?.scale || 1), middle: [...camera.middle] }, to: { ...view, middle: [...view.middle] }, since: performance.now(), time: calm() ? 0 : time };
     dirty = true;
   }
 
   function guide(now) {
     if (!crowded() || trip?.moves) { steer = trail = null; return; }
+    const steered = Boolean(steer);
     if (steer) {
       const share = steer.time ? limit((now - steer.since) / steer.time, 0, 1) : 1;
       Object.assign(camera, blendView(steer.from, steer.to, smooth(share)));
@@ -359,22 +370,33 @@ export function createViewport(canvas, labels, actions) {
     const index = actions.crowd.followed();
     if (index === null || !shownPoses[index]) { trail = null; return; }
     const { spot } = shownPoses[index];
-    if (trail?.index !== index) trail = { index, spot, lead: minus(camera.middle, spot), hold: [0, 0, 0], at: now, nose: null };
+    if (trail?.index !== index) trail = { index, spot, lead: minus(camera.middle, spot), hold: [0, 0, 0], at: now, nose: null, scale: 1 };
     if (Math.hypot(...minus(spot, trail.spot)) > JUMP) trail.lead = add(trail.lead, minus(trail.spot, spot));
-    const share = calm() ? 1 : 1 - Math.exp(-Math.min(now - trail.at, LONGEST_FRAME) / CATCH_UP);
+    const passed = Math.min(now - trail.at, LONGEST_FRAME);
+    const share = calm() ? 1 : 1 - Math.exp(-passed / CATCH_UP);
     trail.lead = add(trail.lead, minus(trail.hold, trail.lead), share);
     camera.middle = add(spot, trail.lead);
     Object.assign(trail, { spot, at: now });
     if (Math.hypot(...minus(trail.lead, trail.hold)) > 0.01) dirty = true;
-    const nose = actions.crowd.heading();
-    if (nose === null) { trail.nose = null; return; }
-    if (trail.nose === null) trail.rest = 0;
+    const facing = actions.crowd.heading();
+    if (facing === null) {
+      if (trail.nose !== null) Object.assign(trail, { nose: null, hold: [0, 0, 0], scale: 1 });
+      return;
+    }
+    const { nose } = facing;
+    if (trail.nose === null) Object.assign(trail, { rest: 0, lift: camera.pitch - BEHIND.pitch, liftRest: 0, over: 0, hold: [0, 0, BEHIND.raised * shownPoses[index].size] });
     const cut = actions.crowd.cut();
     if (trail.nose === null || cut !== trail.cut) trail.beside = camera.yaw - nose - Math.round((camera.yaw - nose) / (2 * Math.PI)) * 2 * Math.PI;
     trail.beside += (trail.rest - trail.beside) * share;
     [trail.nose, trail.cut] = [nose, cut];
     camera.yaw = nose + trail.beside;
-    if (Math.abs(trail.rest - trail.beside) > 0.005) dirty = true;
+    trail.over += (Number(facing.spinning) - trail.over) * (calm() ? 1 : 1 - Math.exp(-passed / OVERHEAD.glide));
+    trail.lift += (trail.liftRest - trail.lift) * share;
+    camera.pitch = limit(BEHIND.pitch + (OVERHEAD.pitch - BEHIND.pitch) * trail.over + trail.lift, -0.35, 1.5);
+    const scale = 1 + (OVERHEAD.farther - 1) * trail.over;
+    camera.distance *= steered ? scale : scale / trail.scale;
+    trail.scale = scale;
+    if (Math.max(Math.abs(trail.rest - trail.beside), Math.abs(trail.liftRest - trail.lift), Math.abs(facing.spinning - trail.over)) > 0.005) dirty = true;
   }
 
   function droneUnder(x, y) {
@@ -472,7 +494,7 @@ export function createViewport(canvas, labels, actions) {
       grab.click = false;
       steer = null;
       camera.yaw -= dx * 0.006;
-      if (trail && trail.nose !== null) { trail.beside -= dx * 0.006; trail.rest -= dx * 0.006; }
+      if (trail && trail.nose !== null) { trail.beside -= dx * 0.006; trail.rest -= dx * 0.006; trail.lift += dy * 0.006; trail.liftRest = limit(trail.liftRest + dy * 0.006, -1.4, 1.2); }
       camera.pitch = limit(camera.pitch + dy * 0.006, -0.35, 1.5);
       Object.assign(grab, { x, y });
     } else if (grab.mode === "pan") {
@@ -825,8 +847,7 @@ export function createViewport(canvas, labels, actions) {
     if (!trip) shownPoses = wantedPoses(now);
     guide(now);
     const picked = crowded() && !trip?.moves ? actions.crowd.picked() : null;
-    const goal = where === "sandbox" ? 1 : 0;
-    tall = trip?.moves ? trip.tall + (goal - trip.tall) * smooth(share) : goal;
+    layLand(share);
     aim();
     clearTheWay();
     renderer.begin(lens.matrix, lens.eye, { middle: camera.middle, lens: lens.rays });
@@ -866,7 +887,7 @@ export function createViewport(canvas, labels, actions) {
       actions.crowd.areas().forEach((area) => {
         const rim = ring(area);
         rim.slice(1).forEach((point, step) => strokes.push([rim[step], point, WAYPOINT, 1.4]));
-        strokes.push([[area[0], area[1], 0], area, FAINT_WAYPOINT, 1]);
+        strokes.push([[area[0], area[1], ground(area[0], area[1])], area, FAINT_WAYPOINT, 1]);
       });
     }
     fade = !trip?.moves ? 1 : where === "sandbox" ? limit(share * 2 - 1, 0, 1) : trip.left === "sandbox" ? limit(1 - share * 3, 0, 1) : 0;
@@ -877,8 +898,22 @@ export function createViewport(canvas, labels, actions) {
     renderer.depth(false, true);
     clearLabels();
     fade = 1;
-    if (!trip?.moves && crowded()) { actions.crowd.areas().forEach((area, index) => write(String(index + 1), onScreen(area), tone("ink"))); drawNumbers(picked); drawMarks(); }
+    if (!trip?.moves && crowded()) { actions.crowd.areas().forEach((area, index) => write(String(index + 1), onScreen(area), tone("ink"))); drawTags(picked); drawNumbers(picked); drawMarks(); }
     if (share >= 1) { trip = null; camera = views[where]; }
+  }
+
+  function drawTags(picked) {
+    shownPoses.forEach(({ spot, size, tag }, index) => {
+      const at = tag && size > 0.05 && index !== picked && index !== hover?.index && onScreen(add(spot, [0, 0, 0.16 * size]));
+      if (!at) return;
+      pen.beginPath();
+      pen.arc(at[0], at[1] - 7, 4, 0, 2 * Math.PI);
+      pen.lineWidth = 2;
+      pen.strokeStyle = faded("field", 0.85);
+      pen.stroke();
+      pen.fillStyle = tag;
+      pen.fill();
+    });
   }
 
   function drawNumbers(picked) {
@@ -899,7 +934,7 @@ export function createViewport(canvas, labels, actions) {
 
   function draw() {
     if (where !== "sandbox" || trip) { drawCrowd(); return; }
-    tall = 1;
+    layLand(1);
     aim();
     const { drone, accent, selected } = scene;
     const scale = scene.look.size;
@@ -956,13 +991,13 @@ export function createViewport(canvas, labels, actions) {
       const pose = shownPoses[actions.crowd.picked()];
       if (crowded() && pose) steerTo({ ...camera, middle: pose.spot, distance: Math.min(camera.distance, CLOSE_UP) });
     },
-    chase() { steerTo({ ...camera, pitch: BEHIND.pitch, distance: BEHIND.distance }); },
+    chase() { steerTo({ ...camera, distance: BEHIND.sizes * (shownPoses[actions.crowd.picked()]?.size || CLOSE_UP / 3) }); },
     approach() { if (camera.distance > CLOSE_UP) steerTo({ ...camera, distance: CLOSE_UP }); },
     wholeCrowd() { if (crowded()) steerTo(actions.views[where]); },
     travel(next, time = 0) {
       const moves = next !== where;
       const from = hidden();
-      if (time) trip = { since: performance.now(), time, moves: moves || Boolean(trip?.moves), left: moves ? where : trip?.left, tall, poses: shownPoses.map((pose) => ({ ...pose })), view: { ...camera, middle: [...camera.middle] }, from, cover: from };
+      if (time) trip = { since: performance.now(), time, moves: moves || Boolean(trip?.moves), left: moves ? where : trip?.left, tall, land: Object.values(lands).find((land) => land.terrain === terrain) || FLAT, poses: shownPoses.map((pose) => ({ ...pose })), view: { ...camera, middle: [...camera.middle] }, from, cover: from };
       else trip = null;
       where = next;
       if (!trip?.moves) camera = views[where];
@@ -971,6 +1006,7 @@ export function createViewport(canvas, labels, actions) {
       dirty = true;
     },
     cover(sides, glide = true) {
+      if (sides.every((side, axis) => side === covered.to[axis])) return;
       covered.from = glide ? hidden() : sides;
       covered.to = sides;
       covered.since = performance.now() - (glide ? 0 : GLIDE);
@@ -980,12 +1016,16 @@ export function createViewport(canvas, labels, actions) {
     blow(air) { if (scene) { scene.air = air; dirty = true; } },
     letGo() { grab = ghost = stamp = null; dirty = true; },
     get busy() { return Boolean(grab); },
-    groundAt: (x, y) => terrain.at(x, y),
-    steepness: (x, y) => terrain.steepness(x, y),
-    shape(facts) {
-      if (hills) renderer.drop(hills.mesh);
-      terrain = createTerrain(facts);
-      hills = terrain.flat ? null : { mesh: renderer.mesh(terrain.numbers()), steepest: facts.steepest };
+    get seen() { return lens?.seen; },
+    groundAt: (x, y, place = "sandbox") => landOf(place).terrain.at(x, y),
+    steepness: (x, y) => landOf("sandbox").terrain.steepness(x, y),
+    shape(facts, place = "sandbox") {
+      const old = lands[place];
+      const made = createTerrain(facts);
+      lands[place] = { terrain: made, hills: made.flat ? null : { mesh: renderer.mesh(made.numbers()), steepest: facts.steepest } };
+      if (trip && trip.land === old) trip.land = lands[place];
+      if (old?.hills) renderer.drop(old.hills.mesh);
+      if (!trip) layLand(1);
       dirty = true;
     },
     update(next, follow) {

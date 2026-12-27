@@ -12,9 +12,9 @@ const HOVER_POWER = 0.45;
 const TURNING = 24;
 const TRAIL = 2;
 const AROUND = 6;
-const SPINNING = 4;
-const MOVING = 1.5;
-const STEADY = 0.5;
+const SPINNING = 3;
+const SETTLED = 1.5;
+const STEADY = 0.12;
 
 export const VIEWS = {
   sandbox: { yaw: 0.55, pitch: 0.3, distance: 9, middle: [0, 0, 10] },
@@ -63,7 +63,7 @@ export function idle(accent, size, seconds, still) {
   };
 }
 
-export function createReplay(buffer, about) {
+export function createReplay(buffer, about, floor = () => 0) {
   const numbers = new Int16Array(buffer);
   const { drones, places, shares, numbers: wide, frame: gap, seconds } = about;
   const routes = wide > GOAL;
@@ -94,28 +94,24 @@ export function createReplay(buffer, about) {
     if (headings.has(index)) return headings.get(index);
     const last = lastOf(index);
     const noses = [];
-    const spots = [];
     for (let frame = 0; frame <= last; frame += 1) {
       const numbers = row(frame, index);
       const axes = axesOf(Array.from(numbers.subarray(3, 7)));
       const nose = Math.atan2(-axes[0][1], axes[1][1]);
       noses.push(frame ? noses[frame - 1] + wrapped(nose - noses[frame - 1]) : nose);
-      spots.push([numbers[0] / places, numbers[1] / places]);
     }
     const near = (frame) => Math.max(0, Math.min(last, frame));
-    const views = [];
-    const turning = [];
+    const [views, turning, spinning] = [[], [], []];
     noses.forEach((nose, frame) => {
       const [from, to] = [near(frame - AROUND), near(frame + AROUND)];
       const span = Math.max(1, to - from) * gap;
       const rate = (noses[to] - noses[from]) / span;
-      const [x, y] = [0, 1].map((axis) => (spots[to][axis] - spots[from][axis]) / span);
       const before = frame ? views[frame - 1] : nose;
-      const wanted = Math.abs(rate) < SPINNING ? nose : Math.hypot(x, y) > MOVING ? Math.atan2(-x, y) : before;
-      views.push(before + wrapped(wanted - before) * (1 - Math.exp(-gap / STEADY)));
+      spinning.push(Math.abs(rate) > (spinning.at(-1) ? SETTLED : SPINNING));
+      views.push(spinning.at(-1) ? before : before + wrapped(nose - before) * (1 - Math.exp(-gap / STEADY)));
       turning.push(rate);
     });
-    headings.set(index, { views, turning });
+    headings.set(index, { views, turning, spinning });
     return headings.get(index);
   }
 
@@ -128,7 +124,10 @@ export function createReplay(buffer, about) {
   return {
     seconds,
     trail,
-    heading: (index, time) => between(headingsOf(index).views, time, lastOf(index)),
+    heading(index, time) {
+      const [{ views, spinning }, last] = [headingsOf(index), lastOf(index)];
+      return { nose: between(views, time, last), spinning: spinning[Math.min(last, Math.floor(Math.max(0, time) / gap))] };
+    },
     facts(index, time) {
       const last = lastOf(index);
       const frame = Math.min(Math.floor(Math.max(0, time) / gap), last);
@@ -137,7 +136,7 @@ export function createReplay(buffer, about) {
       const over = frame >= last && ended[index] >= 0;
       const power = [0, 1, 2, 3].map((motor) => now[7 + motor] / shares);
       return {
-        height: Math.max(0, now[2] / places),
+        height: Math.max(0, now[2] / places - floor(now[0] / places, now[1] / places)),
         speed: over ? 0 : Math.hypot(...[0, 1, 2].map((axis) => (after[axis] - before[axis]) / places)) / span,
         tilt: (Math.acos(Math.max(-1, Math.min(1, axesOf(Array.from(now.subarray(3, 7)))[2][2]))) * 180) / Math.PI,
         spin: over ? 0 : headingsOf(index).turning[frame] / (2 * Math.PI),
@@ -161,7 +160,8 @@ export function createReplay(buffer, about) {
         const [x, y] = routes ? [0, 0] : place(index);
         const height = mixed[2] / places;
         const over = exact >= last;
-        const down = over && height < 1;
+        const land = floor(mixed[0] / places, mixed[1] / places);
+        const down = over && height - land < 1;
         const failed = [0, 1, 2, 3].filter((motor) => from[7 + motor] < 0);
         const safe = over && landed[index];
         const power = mixed.slice(7, GOAL).map((value) => Math.max(0, value / shares));
@@ -169,7 +169,7 @@ export function createReplay(buffer, about) {
         const goal = routes && !over && index < FLYING ? Array.from(from.subarray(GOAL), (value) => value / places) : null;
         const unseen = (over && !down) || (routes && index >= FLYING);
         return {
-          goal, spot: [x + mixed[0] / places, y + mixed[1] / places, Math.max(-FEET * size, height)],
+          goal, spot: [x + mixed[0] / places, y + mixed[1] / places, Math.max(land - FEET * size, height)],
           axes: axesOf(mixed.slice(3, 7)), size: unseen ? 0 : size, gone: over && !safe, safe, accent: Array.isArray(accent[0]) ? accent[index] : accent, drone: drone(spins[index], safe ? [0, 0, 0, 0] : power, down && !safe, failed),
         };
       }, drones);
