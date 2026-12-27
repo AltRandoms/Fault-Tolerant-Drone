@@ -102,7 +102,7 @@ def test_targets_opens_once_hover_has_passed_and_starts_from_that_policy(trainer
     write(trainer, exam_line(10), {**exam_line(20), "passed": False})
     (hover / "round-0010.pt").write_text("good")
     (hover / "round-0020.pt").write_text("worse")
-    assert trainer.now()["phases"] == {"hover": {"open": True, "passed": True}, "targets": {"open": True, "passed": False}}
+    assert trainer.now()["phases"] == {"hover": {"open": True, "passed": True}, "targets": {"open": True, "passed": False}, "failures": {"open": False, "passed": False}}
     trainer.pause()
     answer = trainer.ask({"do": "start", "phase": "targets"})
     assert answer["status"] == "starting" and answer["plan"]["rounds"] == PHASES["targets"].rounds
@@ -122,8 +122,9 @@ def test_a_half_written_line_is_ignored(trainer):
 
 def test_plans_are_checked():
     assert planned({}) == Plan()
-    assert planned({"rounds": 10**9, "seed": -4}) == Plan(rounds=1000, seed=0)
-    for wrong in ({"drones": 7}, {"rounds": "many"}, {"seed": float("nan")}):
+    assert planned({"rounds": 10**9, "seed": -4}) == Plan(rounds=5000, seed=0)
+    assert planned({"worlds": "fixed"}).worlds == "fixed"
+    for wrong in ({"worlds": "mine"}, {"drones": 7}, {"rounds": "many"}, {"seed": float("nan")}):
         with pytest.raises(ValueError):
             planned(wrong)
 

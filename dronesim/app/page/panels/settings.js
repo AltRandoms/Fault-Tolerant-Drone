@@ -160,19 +160,9 @@ export function createPanels({ items, title, search, fields, groups, details }, 
       });
       return make("div", { className: "actions" }, add, clear);
     },
-    accent: () => {
-      const swatches = Object.entries(app.accents).map(([name, color]) => {
-        const button = make("button", { type: "button", onclick: () => app.setLook({ accent: name }) });
-        button.style.setProperty("--swatch", color);
-        button.setAttribute("aria-label", `${name} accents`);
-        button.dataset.tip = name;
-        kit.watch(() => button.setAttribute("aria-pressed", app.look.accent === name));
-        return button;
-      });
-      return live(row("Accent color", make("div", { className: "swatches" }, ...swatches)));
-    },
+    accent: () => live(row("Accent color", kit.swatches(app.accents, () => app.look.accent, (accent) => app.setLook({ accent })))),
     size_drawn: () => {
-      const { box, input } = number({ low: 1, high: 8, step: 0.5, unit: "× real size", get: () => app.look.size, set: (size) => app.setLook({ size }) });
+      const { box, input } = number({ low: 1, high: 8, step: 0.5, unit: "×", get: () => app.look.size, set: (size) => app.setLook({ size }) });
       return live(row("Drawn size", box, { target: input, help: "Picture only", back: { text: "3", needed: () => app.look.size !== 3, run: () => app.setLook({ size: 3 }) } }));
     },
     areas: () => {

@@ -1,5 +1,6 @@
 import { COUNT, blendPose, blendView, smooth } from "/scene/journey.js";
 import { BLADE_HEIGHT, FEET, MOTOR_NAMES, MOTOR_PLACES } from "/scene/drone.js";
+import { calm } from "/panels/layout.js";
 import { faded, rgb, tone, type } from "/panels/theme.js";
 import { add, createModel, paintsFor, spun, turn } from "/scene/model.js";
 import { createTerrain } from "/scene/terrain.js";
@@ -20,6 +21,10 @@ const RIDGE_WIDTH = 0.4;
 const PICKED = rgb("blue");
 const COMPASS = { size: 26, inset: 42, letter: 8, smallest: 420 };
 const GLIDE = 200;
+const STEER = 500;
+const JUMP = 3;
+const CATCH_UP = 160;
+const CLOSE_UP = 16;
 const EDGE = 20;
 const GRAVITY = 9.81;
 const PIECE_LIFE = 6;
@@ -88,6 +93,8 @@ export function createViewport(canvas, labels, actions) {
   let where = "sandbox";
   let camera = views[where];
   let trip = null;
+  let steer = null;
+  let trail = null;
   let shownPoses = [];
   let fade = 1;
   let scene = null;
@@ -358,12 +365,50 @@ export function createViewport(canvas, labels, actions) {
 
   const able = () => scene && !trip?.moves && where in actions.views && !where.startsWith("menu");
 
-  const zoom = (times) => { camera.distance = limit(camera.distance * times, 0.8, 90); dirty = true; };
+  const zoom = (times) => { steer = null; camera.distance = limit(camera.distance * times, 0.8, 90); dirty = true; };
 
   function slide(dx, dy) {
     const share = 1 / onScreen(camera.middle)[2];
+    const before = camera.middle;
+    if (!trail) steer = null;
     camera.middle = add(add(camera.middle, lens.right, -dx * share), lens.up, dy * share);
     camera.middle[2] = Math.max(LOWEST, camera.middle[2]);
+    if (trail) [trail.lead, trail.hold] = [trail.lead, trail.hold].map((away) => add(away, minus(camera.middle, before)));
+  }
+
+  function steerTo(view, time = STEER) {
+    steer = { from: { ...camera, middle: [...camera.middle] }, to: { ...view, middle: [...view.middle] }, since: performance.now(), time: calm() ? 0 : time };
+    dirty = true;
+  }
+
+  function guide(now) {
+    if (where !== "train" || trip?.moves) { steer = trail = null; return; }
+    if (steer) {
+      const share = steer.time ? limit((now - steer.since) / steer.time, 0, 1) : 1;
+      Object.assign(camera, blendView(steer.from, steer.to, smooth(share)));
+      steer = share < 1 ? steer : null;
+      dirty = true;
+    }
+    const index = actions.crowd.followed();
+    if (index === null || !shownPoses[index]) { trail = null; return; }
+    const { spot } = shownPoses[index];
+    if (trail?.index !== index) trail = { index, spot, lead: minus(camera.middle, spot), hold: [0, 0, 0], at: now };
+    if (Math.hypot(...minus(spot, trail.spot)) > JUMP) trail.lead = add(trail.lead, minus(trail.spot, spot));
+    const share = calm() ? 1 : 1 - Math.exp((trail.at - now) / CATCH_UP);
+    trail.lead = add(trail.lead, minus(trail.hold, trail.lead), share);
+    camera.middle = add(spot, trail.lead);
+    Object.assign(trail, { spot, at: now });
+    if (Math.hypot(...minus(trail.lead, trail.hold)) > 0.01) dirty = true;
+  }
+
+  function droneUnder(x, y) {
+    const near = shownPoses.map(({ spot, size }, index) => {
+      const at = size > 0.05 && onScreen(spot);
+      const away = at ? Math.hypot(at[0] - x, at[1] - y) : Infinity;
+      return { index, away: away < Math.max(TOUCH ? 26 : 16, 0.17 * size * (at?.[2] || 0)) ? away : Infinity };
+    });
+    const best = near.reduce((a, b) => (b.away < a.away ? b : a), { index: null, away: Infinity });
+    return best.index;
   }
 
   function pinched() {
@@ -387,7 +432,7 @@ export function createViewport(canvas, labels, actions) {
     document.activeElement?.blur();
     canvas.setPointerCapture(event.pointerId);
     if (event.button !== 0) { grab = { mode: "pan", x, y }; return; }
-    if (where !== "sandbox") { grab = { mode: "orbit", x, y }; return; }
+    if (where !== "sandbox") { grab = { mode: "orbit", x, y, click: true }; return; }
     if (scene.tool === "area") {
       const area = areaUnder(x, y);
       grab = area ? { mode: "new", area, x, y } : { mode: "orbit", x, y };
@@ -420,7 +465,12 @@ export function createViewport(canvas, labels, actions) {
     const [x, y] = pointer(event);
     if (fingers.has(event.pointerId)) fingers.set(event.pointerId, [x, y]);
     if (!grab) {
-      if (where !== "sandbox") return;
+      if (where !== "sandbox") {
+        const index = droneUnder(x, y);
+        if (index !== (hover?.index ?? null)) { hover = index === null ? null : { kind: "crowd", index }; dirty = true; }
+        canvas.style.cursor = hover ? "pointer" : "default";
+        return;
+      }
       ghost = scene.tool === "area" ? areaUnder(x, y) : null;
       stamp = null;
       const next = scene.tool === "area" ? null : hitTest(x, y);
@@ -444,6 +494,7 @@ export function createViewport(canvas, labels, actions) {
     if (grab.mode === "orbit") {
       if (grab.click && Math.hypot(dx, dy) < 4) return;
       grab.click = false;
+      steer = null;
       camera.yaw -= dx * 0.006;
       camera.pitch = limit(camera.pitch + dy * 0.006, -0.35, 1.5);
       Object.assign(grab, { x, y });
@@ -494,7 +545,10 @@ export function createViewport(canvas, labels, actions) {
     const done = grab;
     grab = null;
     dirty = true;
-    if (where !== "sandbox") return;
+    if (where !== "sandbox") {
+      if (done.click && event.type === "pointerup") actions.crowd.pick(droneUnder(...pointer(event)));
+      return;
+    }
     if (done.mode === "pinch") return;
     if (event.type === "pointercancel") { actions.settle(); return; }
     if (done.mode === "stamp") { stamp = null; actions.addPiece(done.piece); }
@@ -504,7 +558,13 @@ export function createViewport(canvas, labels, actions) {
   };
   canvas.onpointerleave = () => { if (!grab) { hover = ghost = stamp = null; dirty = true; } };
   canvas.ondblclick = (event) => {
-    if (!able() || where !== "sandbox" || scene.tool !== "select") return;
+    if (!able()) return;
+    if (where === "train") {
+      const index = droneUnder(...pointer(event));
+      if (index !== null) actions.crowd.isolate(index);
+      return;
+    }
+    if (scene.tool !== "select") return;
     const hit = hitTest(...pointer(event));
     if (hit?.kind === "motor") actions.toggleMotor(hit.index);
   };
@@ -718,7 +778,7 @@ export function createViewport(canvas, labels, actions) {
       [[mark, front, 0], [near, mark, 0]].map(above).forEach((spot, along) => {
         if (along && mark === front) return;
         const at = onScreen(spot);
-        if (at && at[2] > 9) write(`${mark} m`, at, tone("quiet"), 14);
+        if (at && at[2] > 9 && !(at[0] < lens.seen[0] + 110 && at[1] > lens.seen[1] + lens.seen[3] - 110)) write(`${mark} m`, at, tone("quiet"), 14);
       });
     });
     drawCompass();
@@ -777,20 +837,33 @@ export function createViewport(canvas, labels, actions) {
     const now = performance.now();
     const share = trip ? travelled(now) : 1;
     if (!trip) shownPoses = wantedPoses(now);
+    guide(now);
+    const picked = where === "train" && !trip?.moves ? actions.crowd.picked() : null;
     const goal = where === "sandbox" ? 1 : 0;
     tall = trip?.moves ? trip.tall + (goal - trip.tall) * smooth(share) : goal;
     aim();
     renderer.begin(lens.matrix, lens.eye, { middle: camera.middle, lens: lens.rays });
     drawHills();
     const alive = shownPoses.filter((pose) => pose.size > 0.05);
+    const chosen = alive.length > 1 && shownPoses[picked]?.size > 0.05 ? shownPoses[picked] : null;
     renderer.once(true);
     alive.forEach(({ spot, size }) => renderer.draw(disc, stretch(size * 0.16, size * 0.16, 1, [spot[0], spot[1], ground(spot[0], spot[1]) + (tall && hills ? 0.05 : 0.01)]), { color: [0, 0, 0, 0.42], side: "both" }));
     renderer.once(false);
     renderer.depth(true);
-    alive.forEach(({ drone, axes, spot, size, accent }) => {
+    const solid = ({ drone, axes, spot, size, accent }) => {
       renderer.paints(paintsFor(accent));
-      model.parts({ ...drone, axes }, spot, size).forEach(({ mesh, model: pose, burnt }) => renderer.draw(mesh, pose, { burnt }));
-    });
+      const parts = model.parts({ ...drone, axes }, spot, size);
+      parts.forEach(({ mesh, model: pose, burnt }) => renderer.draw(mesh, pose, { burnt }));
+      return parts;
+    };
+    alive.filter((pose) => pose !== chosen).forEach(solid);
+    if (chosen) {
+      renderer.mark(true);
+      const parts = solid(chosen).filter(({ blade }) => !blade);
+      renderer.once(true);
+      parts.forEach(({ mesh, model: pose }) => renderer.draw(mesh, pose, { color: [...PICKED, 1], push: 2 / (onScreen(chosen.spot)?.[2] || 100), side: "back" }));
+      renderer.once(false);
+    }
     const strokes = alive.map(({ spot }) => [[spot[0], spot[1], ground(spot[0], spot[1])], spot, [1, 1, 1, 0.16], 1]);
     alive.forEach(({ goal: aimed, spot }) => {
       if (!aimed) return;
@@ -799,16 +872,30 @@ export function createViewport(canvas, labels, actions) {
       edge.slice(1).forEach((point, step) => strokes.push([edge[step], point, AIMED, 1.6]));
       strokes.push([[side, forward, 0], aimed, FAINT_AIM, 1], [spot, aimed, FAINT_AIM, 1]);
     });
+    const flown = picked === null ? null : actions.crowd.trail();
+    if (flown) flown.points.slice(1).forEach(({ time, spot }, at) => {
+      const done = time <= flown.now;
+      strokes.push([flown.points[at].spot, spot, done ? [...flown.accent, 0.95] : [1, 1, 1, 0.3], done ? 1.7 : 1.1]);
+    });
     fade = !trip?.moves ? 1 : where === "sandbox" ? limit(share * 2 - 1, 0, 1) : trip.left === "sandbox" ? limit(1 - share * 3, 0, 1) : 0;
     const extras = [];
     if (trip?.moves && scene && fade > 0 && (where === "sandbox" || trip.left === "sandbox")) { drawPath(extras); drawAreas(extras); }
     renderer.lines([...strokes, ...fading(extras)]);
-    alive.forEach(({ drone, axes, spot, size }) => model.blur({ ...drone, axes }, spot, size, disc));
+    if (scene?.effects.blur !== false) alive.forEach(({ drone, axes, spot, size }) => model.blur({ ...drone, axes }, spot, size, disc));
     renderer.depth(false, true);
     clearLabels();
     fade = 1;
-    if (!trip?.moves && where === "train") drawMarks();
+    if (!trip?.moves && where === "train") { drawNumbers(picked); drawMarks(); }
     if (share >= 1) { trip = null; camera = views[where]; }
+  }
+
+  function drawNumbers(picked) {
+    [...new Set([picked, hover?.index ?? null])].filter((index) => index !== null && shownPoses[index]).forEach((index) => {
+      const { spot, size, gone, safe } = shownPoses[index];
+      if (size < 0.05 && !(gone && index === picked)) return;
+      const at = onScreen(add(spot, [0, 0, 0.14 * size]));
+      write(`Drone ${index + 1}${gone ? " crashed" : safe ? " landed" : ""}`, at, tone(gone ? "red" : safe ? "green" : index === picked ? "blue-light" : "ink"), -12);
+    });
   }
 
   function drawHills() {
@@ -871,6 +958,14 @@ export function createViewport(canvas, labels, actions) {
   return {
     get camera() { return camera; },
     get where() { return where; },
+    get travelling() { return Boolean(trip); },
+    refresh() { dirty = true; },
+    approachTo() {
+      const pose = shownPoses[actions.crowd.picked()];
+      if (where === "train" && pose) steerTo({ ...camera, middle: pose.spot, distance: Math.min(camera.distance, CLOSE_UP) });
+    },
+    approach() { if (camera.distance > CLOSE_UP) steerTo({ ...camera, distance: CLOSE_UP }); },
+    wholeCrowd() { if (where === "train") steerTo(actions.views.train); },
     travel(next, time = 0) {
       const moves = next !== where;
       const from = hidden();

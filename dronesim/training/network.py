@@ -1,3 +1,5 @@
+import math
+
 import torch
 from torch import nn
 from torch.distributions import Normal
@@ -21,6 +23,9 @@ class Policy(nn.Module):
 
     def forward(self, seen):
         return self.network(seen)
+
+    def dare(self, boldness):
+        self.boldness.data.fill_(math.log(boldness))
 
     def choices(self, seen):
         return Normal(self(seen), self.boldness.clamp(-5, 1).exp(), validate_args=False)

@@ -23,6 +23,7 @@ class Plan:
     every: int = 20
     seed: int = 0
     phase: str = "hover"
+    worlds: str = "random"
 
 
 def read_plan(folder):
@@ -56,7 +57,7 @@ class Run:
             self.done = saved["done"]
         self.log_only(lambda line: line["round"] <= self.done)
         seed = self.plan.seed + 10_000 * self.done
-        self.task = phase.task(self.plan.drones, self.device, seed)
+        self.task = phase.task(self.plan.drones, self.device, seed, fixed=self.plan.worlds == "fixed")
         self.learner = PPO(self.task, settings, seed)
         self.parts = {
             "policy": self.learner.policy, "coach": self.learner.coach,
@@ -67,6 +68,8 @@ class Run:
                 part.load_state_dict(saved[name])
         if phase.after and not saved:
             self.learner.policy.load_state_dict(torch.load(folder / START, map_location=self.device, weights_only=True))
+            if phase.boldness:
+                self.learner.policy.dare(phase.boldness)
         self.exam = phase.exam(self.device)
 
     def log_only(self, wanted):

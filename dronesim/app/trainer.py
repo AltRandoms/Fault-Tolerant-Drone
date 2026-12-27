@@ -18,10 +18,11 @@ CODE = Path(__file__).parents[2]
 RUNS = CODE / "runs"
 USUAL = Plan()
 DRONES = tuple(PHASES[USUAL.phase].rounds_needed)
-MARKS = ("round", "score", "crashed", "passed", "held", "reached", "seconds")
+MARKS = ("round", "score", "crashed", "passed", "held", "reached", "seconds", "recovered", "landed")
+WORLDS = ("random", "fixed")
 LIMITS = (
-    Slider("rounds", "Rounds", 20, 1000, 10, USUAL.rounds),
-    Slider("every", "Test every", 10, 100, 10, USUAL.every, "rounds"),
+    Slider("rounds", "Rounds", 20, 5000, 10, USUAL.rounds),
+    Slider("every", "Test every", 10, 500, 10, USUAL.every, "rounds"),
     Slider("seed", "Seed", 0, 9999, 1, USUAL.seed),
 )
 
@@ -46,9 +47,12 @@ def planned(values, phase=USUAL.phase):
     drones = int(values.get("drones", USUAL.drones))
     if drones not in DRONES:
         raise ValueError("That number of drones can't be chosen")
+    worlds = values.get("worlds", USUAL.worlds)
+    if worlds not in WORLDS:
+        raise ValueError("Worlds can be random or fixed")
     usual = {"rounds": PHASES[phase].rounds, "every": PHASES[phase].every}
     chosen = {item.key: round(item.clean(values.get(item.key, usual.get(item.key, item.default)))) for item in LIMITS}
-    return Plan(drones, phase=phase, **chosen)
+    return Plan(drones, phase=phase, worlds=worlds, **chosen)
 
 
 class Trainer:
@@ -255,10 +259,11 @@ class Trainer:
         return {
             "limits": [item.describe() for item in LIMITS],
             "drones": DRONES,
+            "worlds": WORLDS,
             "phases": {
                 name: {
                     "usual": {**asdict(USUAL), "rounds": phase.rounds, "every": phase.every, "phase": name},
-                    "replay": describe_replay(phase.exam, phase.task), "test": phase.test,
+                    "replay": describe_replay(phase.exam, phase.task), "test": phase.test, "after": phase.after,
                 }
                 for name, phase in PHASES.items()
             },

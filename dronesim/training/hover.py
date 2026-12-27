@@ -28,14 +28,16 @@ class Hover(Task):
     away, moving, turning = 2.0, 2.0, 3.0
     most_tilt = math.radians(60)
     full_reward = 0.1
+    home = 10.0
 
-    def __init__(self, count, device, seed, heights=(4.0, 16.0)):
-        self.heights = heights
+    def __init__(self, count, device, seed, heights=(4.0, 16.0), fixed=False):
+        self.heights, self.fixed = heights, fixed
         self.hover = TYPICAL.mass * GRAVITY / (4 * TYPICAL.max_motor_thrust)
         self.physics = FullPhysics([TYPICAL] * count, device, torch.float32)
         self.working = torch.ones(count, 4, device=device)
         ways = torch.rand(count, generator=torch.Generator().manual_seed(seed)).tolist()
         winds = [Wind(CALM_DAY, 360 * way, seed=seed * count + index) for index, way in enumerate(ways)]
+        winds = winds[:1] * count if fixed else winds
         self.air = WindField(winds, device, torch.float32)
         super().__init__(count, device, seed)
         spot, self.goal = self.fresh_places()
@@ -49,6 +51,8 @@ class Hover(Task):
         return torch.randn(self.count, columns, device=self.device, generator=self.chance) * size
 
     def fresh_time(self):
+        if self.fixed:
+            return torch.zeros(self.count, device=self.device)
         return torch.rand(self.count, device=self.device, generator=self.chance) * WIND_LASTS
 
     def fresh_goal(self):
@@ -57,11 +61,20 @@ class Hover(Task):
         goal[:, 2:] = (low + high) / 2 + self.around((high - low) / 2)
         return goal
 
+    def fresh_spot(self):
+        if self.fixed:
+            return torch.tensor([[0, 0, self.home]], device=self.device).expand(self.count, 3)
+        return self.fresh_goal()
+
     def fresh_places(self):
-        goal = self.fresh_goal()
-        return goal, goal
+        spot = self.fresh_spot()
+        return spot, spot
 
     def fresh(self):
+        if self.fixed:
+            level = torch.zeros(self.count, 17, device=self.device)
+            level[:, 6], level[:, 13:] = 1, self.hover**0.5
+            return level
         lean, way, heading = self.around(self.most_tilt), self.around(math.pi), self.around(math.pi)
         side, flat = (lean / 2).sin(), (heading / 2).cos()
         x, y, turned = side * way.cos(), side * way.sin(), (heading / 2).sin()
@@ -94,7 +107,7 @@ class Hover(Task):
         turning = self.state[:, 10:13] + self.noise(3, TURNING_ERROR)
         self.place = self.state[:, :3] + self.noise(3, POSITION_ERROR)
         self.axes = axes
-        return torch.cat([body[:, :3] / 2, body[:, 3:] / GRAVITY, axes[:, 2], turning / 3, self.as_command(self.waiting)], dim=1)
+        return torch.cat([body[:, :3] / 2, body[:, 3:] / GRAVITY, axes[:, 2], (turning / 3).asinh(), self.as_command(self.waiting)], dim=1)
 
     def first_memory(self):
         upward = self.state.new_tensor([0, 0, GRAVITY]).expand(self.count, 3)
@@ -153,6 +166,13 @@ class Hover(Task):
     def placed(self, before, off):
         return 0.5 / (1 + 4 * off**2) + 0.5 * (1 - off / 10).clamp(min=0)
 
+    def worth(self, before, power, change):
+        turning = 0.02 * self.state[:, 10:13].square().sum(dim=1).clamp(max=20)
+        return self.placed(before, self.off()) - turning - self.effort(power, change)
+
+    def effort(self, power, change):
+        return 0.1 * self.as_command(power).square().mean(dim=1) + 0.1 * (change / self.power_range).square().mean(dim=1)
+
     def move(self, action):
         power = (self.hover + self.power_range * action).clamp(0, 1)
         speed, before = self.state[:, 3:6], self.off()
@@ -161,6 +181,4 @@ class Hover(Task):
         push = (self.state[:, 3:6] - speed) / self.tick
         push = torch.cat([push[:, :2], push[:, 2:] + GRAVITY], dim=1)
         self.memory = torch.cat([self.memory[:, 1:], self.reading(push)[:, None]], dim=1)
-        turning = 0.02 * self.state[:, 10:13].square().sum(dim=1).clamp(max=20)
-        effort = 0.1 * self.as_command(power).square().mean(dim=1) + 0.1 * (change / self.power_range).square().mean(dim=1)
-        return self.full_reward * (self.placed(before, self.off()) - turning - effort), self.outside()
+        return self.full_reward * self.worth(before, power, change), self.outside()

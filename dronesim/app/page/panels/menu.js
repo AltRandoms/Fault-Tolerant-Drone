@@ -15,20 +15,24 @@ export function createMenu({ root, button, name, help }, { useScenario, reset, s
   const scenarios = {};
   const refreshers = [];
   let page = PAGES[0];
+  let section = "sandbox";
+  const names = { sandbox: "", train: "" };
   const side = make("div", { className: "menu-tabs", role: "tablist", ariaLabel: "Menu" });
   const body = make("div", { className: "menu-body" });
 
-  const toggle = ({ label, keys, get, set }) => {
+  const toggle = ({ label, keys, get, set, only }) => {
     const control = make("button", { type: "button", className: "menu-row" }, make("span", { textContent: label }));
     control.setAttribute("role", "switch");
     if (keys) control.append(make("kbd", { textContent: keys }));
     control.append(make("i", { className: "knob" }));
     control.onclick = () => { set(!get()); refresh(); };
+    if (only) control.dataset.only = only;
     refreshers.push(() => control.setAttribute("aria-checked", Boolean(get())));
     return control;
   };
-  const action = ({ label, keys, run }) => {
+  const action = ({ label, keys, run, only }) => {
     const control = make("button", { type: "button", className: "menu-row", onclick: () => { root.hidePopover(); run(); } }, make("span", { textContent: label }));
+    if (only) control.dataset.only = only;
     if (keys) control.append(make("kbd", { textContent: keys }));
     return control;
   };
@@ -58,6 +62,7 @@ export function createMenu({ root, button, name, help }, { useScenario, reset, s
     body.append(pane);
   });
   const restart = (make("button", { type: "button", className: "menu-reset", textContent: "Reset flight", onclick: () => { root.hidePopover(); reset(); } }));
+  restart.dataset.only = tabs.Scenarios.dataset.only = "sandbox";
   root.replaceChildren(side, body, restart);
   panes.View.append(...views.map(action), ...switches.view.map(toggle));
   panes.Accessibility.append(
@@ -70,7 +75,8 @@ export function createMenu({ root, button, name, help }, { useScenario, reset, s
     const way = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
     if (!way || !event.target.matches("[role=tab]")) return;
     event.preventDefault();
-    turnTo(PAGES[(PAGES.indexOf(page) + way + PAGES.length) % PAGES.length], true);
+    const open = PAGES.filter((title) => !tabs[title].hidden);
+    turnTo(open[(open.indexOf(page) + way + open.length) % open.length], true);
   };
   root.addEventListener("beforetoggle", (event) => {
     if (event.newState === "open") refresh();
@@ -80,6 +86,10 @@ export function createMenu({ root, button, name, help }, { useScenario, reset, s
     button.setAttribute("aria-expanded", open);
     if (open) tabs[page].focus({ preventScroll: true });
   });
+  function label() {
+    name.textContent = names[section];
+    button.setAttribute("aria-label", `Menu, ${names[section]}`);
+  }
   button.insertAdjacentHTML("afterbegin", ICONS.menu);
   turnTo(page);
 
@@ -103,9 +113,17 @@ export function createMenu({ root, button, name, help }, { useScenario, reset, s
         return make("section", {}, make("h3", { textContent: title }), ...buttons);
       }));
     },
+    enter(next) {
+      if (!(next in names)) return;
+      section = next;
+      root.querySelectorAll("[data-only]").forEach((part) => { part.hidden = part.dataset.only !== section; });
+      turnTo(section === "sandbox" ? "Scenarios" : "View");
+      label();
+    },
+    phase(title) { names.train = title; label(); },
     current(title) {
-      name.textContent = title;
-      button.setAttribute("aria-label", `Menu, ${title}`);
+      names.sandbox = title;
+      label();
       Object.entries(scenarios).forEach(([member, control]) => control.setAttribute("aria-current", member === title));
     },
   };

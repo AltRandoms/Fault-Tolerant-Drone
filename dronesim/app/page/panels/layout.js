@@ -41,7 +41,7 @@ export function dragged(handle, { start, move, end }) {
   });
 }
 
-export function createLayout({ work, side, handles, toggles, onChange }) {
+export function createLayout({ work, sides, handles, toggles, onChange }) {
   const saved = recall(SAVED);
   const states = Object.fromEntries(Object.entries(SHAPES).map(([name, start]) => {
     const old = (name === "wide" ? saved.wide || saved : saved[name]) || {};
@@ -78,11 +78,11 @@ export function createLayout({ work, side, handles, toggles, onChange }) {
       document.body.classList.toggle(`${name}-closed`, !state[key]);
       toggles[name].forEach((button) => button.setAttribute("aria-expanded", state[key]));
     });
-    side.inert = !state.sideOpen;
+    sides.forEach((side) => { side.inert = !state.sideOpen; });
     onChange({ right: beside, bottom: sheet && state.sideOpen ? raised : floor, glide: glide && !calm() });
-    Object.entries(handles).forEach(([key, handle]) => {
+    Object.entries(handles).forEach(([key, list]) => {
       const now = { side: width, outliner: fit("outliner", state.outliner), graph }[key];
-      Object.entries({ valuemin: LIMITS[key][0], valuemax: Math.max(now, Math.min(LIMITS[key][1], room()[key])), valuenow: now }).forEach(([name, value]) => handle.setAttribute(`aria-${name}`, Math.round(value)));
+      Object.entries({ valuemin: LIMITS[key][0], valuemax: Math.max(now, Math.min(LIMITS[key][1], room()[key])), valuenow: now }).forEach(([name, value]) => list.forEach((handle) => handle.setAttribute(`aria-${name}`, Math.round(value))));
     });
   }
 
@@ -94,7 +94,7 @@ export function createLayout({ work, side, handles, toggles, onChange }) {
   }
 
   const ways = { side: [-1, 0], outliner: [0, 1], graph: [0, -1] };
-  Object.entries(handles).forEach(([key, handle]) => {
+  Object.entries(handles).flatMap(([key, list]) => list.map((handle) => [key, handle])).forEach(([key, handle]) => {
     const [x, y] = ways[key];
     dragged(handle, {
       start: () => fit(key, state[key]),
@@ -134,7 +134,7 @@ export function startTooltips(tip) {
     if (keys) tip.append(Object.assign(document.createElement("kbd"), { textContent: keys }));
     const box = target.getBoundingClientRect();
     const [wide, high] = [tip.offsetWidth, tip.offsetHeight];
-    const beside = target.closest("#rail");
+    const beside = target.closest(".rail");
     const x = beside ? box.left - wide - 8 : box.left + box.width / 2 - wide / 2;
     const y = beside ? box.top + box.height / 2 - high / 2 : box.bottom + high + 12 > innerHeight ? box.top - high - 8 : box.bottom + 8;
     tip.style.left = `${Math.round(Math.max(6, Math.min(innerWidth - wide - 6, x)))}px`;

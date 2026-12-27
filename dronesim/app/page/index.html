@@ -20,7 +20,7 @@
 <button data-go="train" data-icon="train" aria-label="Train"><span>Train</span><i id="busy" hidden></i></button>
 <button data-icon="compare" data-tip="Compare is in development" aria-disabled="true" aria-label="Compare, in development"><span>Compare</span></button>
 </nav>
-<button id="menu-button" data-for="sandbox" popovertarget="menu" aria-haspopup="dialog" aria-expanded="false" aria-label="Menu"><span id="scenario"></span></button>
+<button id="menu-button" popovertarget="menu" aria-haspopup="dialog" aria-expanded="false" aria-label="Menu"><span id="scenario"></span></button>
 </div>
 <div class="middle" data-for="sandbox">
 <div class="cluster" role="group" aria-label="Tools">
@@ -47,6 +47,11 @@
 <button id="follow" class="icon extra" data-icon="follow" data-tip="Keep the camera with the drone" data-keys="C" aria-label="Keep the camera with the drone"></button>
 <button id="overview" class="icon extra" data-icon="overview" data-tip="Show the whole flight" data-keys="Home" aria-label="Show the whole flight"></button>
 </div>
+<div class="cluster" data-for="train" role="group" aria-label="View" hidden>
+<button id="train-solo" class="icon extra" data-icon="solo" data-tip="Show only one drone" data-keys="I" aria-label="Show only one drone"></button>
+<button id="train-follow" class="icon extra" data-icon="follow" data-tip="Keep the camera with one drone" data-keys="C" aria-label="Keep the camera with one drone"></button>
+<button id="train-overview" class="icon extra" data-icon="overview" data-tip="Show every drone" data-keys="Home" aria-label="Show every drone"></button>
+</div>
 </div>
 </header>
 <div id="work">
@@ -60,7 +65,7 @@
 <div id="data" data-from="fade"></div>
 <p id="hint" data-from="fade"></p>
 <div id="brushes" class="cluster" role="group" aria-label="Terrain shapes" hidden></div>
-<section id="flight" data-from="bottom" aria-label="Flight">
+<section id="flight" class="strip" data-from="bottom" aria-label="Flight">
 <div id="graph-handle" class="handle flat" role="separator" aria-orientation="horizontal" aria-label="Graph height" tabindex="0"></div>
 <div class="summary">
 <i id="lamp" class="lamp"></i><strong id="status" role="status"></strong>
@@ -70,41 +75,56 @@
 </div>
 <canvas id="timeline" tabindex="0" role="slider" aria-label="Flight time" aria-valuemin="0"></canvas>
 </section>
-<nav id="rail" data-from="right" aria-label="Settings groups">
-<div id="groups"></div>
+<nav id="rail" class="rail" data-from="right" aria-label="Settings groups">
+<div id="groups" class="groups"></div>
 <button id="side-toggle" class="icon" data-icon="panel" data-tip="Show or hide the sidebar" data-keys="S" aria-label="Sidebar"></button>
 </nav>
-<aside id="side" data-from="right" aria-label="Settings">
+<aside id="side" class="side" data-from="right" aria-label="Settings">
 <div id="side-handle" class="handle upright" role="separator" aria-orientation="vertical" aria-label="Sidebar width" tabindex="0"></div>
-<section id="outliner" aria-label="Outliner">
+<section class="outliner" aria-label="Outliner">
 <div class="heading"><h2>Outliner</h2><button id="outliner-toggle" class="icon small turns" data-icon="down" data-tip="Show or hide the outliner" aria-label="Outliner"></button></div>
-<div id="items"></div>
+<div id="items" class="items"></div>
 </section>
-<section id="details" aria-label="Details">
-<div id="outliner-handle" class="handle flat" role="separator" aria-orientation="horizontal" aria-label="Outliner height" tabindex="0"></div>
-<div class="heading"><h2 id="details-title"></h2><input id="search" type="search" placeholder="Search settings" aria-label="Search settings"></div>
-<div id="fields"></div>
+<section id="details" class="details" aria-label="Details">
+<div id="outliner-handle" class="handle flat outliner-handle" role="separator" aria-orientation="horizontal" aria-label="Outliner height" tabindex="0"></div>
+<div class="heading"><h2 id="details-title" class="details-title"></h2><input id="search" type="search" placeholder="Search settings" aria-label="Search settings"></div>
+<div id="fields" class="fields"></div>
 </section>
 </aside>
 </main>
 <main id="train" class="section" aria-label="Train">
 <h1 class="unseen">Train</h1>
 <section class="readout" data-from="fade" aria-label="This run"><dl id="train-card"></dl></section>
-<section id="progress" data-from="bottom" aria-label="Progress">
+<section id="finish" data-from="fade" role="status" hidden></section>
+<section id="progress" class="strip" data-from="bottom" aria-label="Progress">
+<div id="progress-handle" class="handle flat" role="separator" aria-orientation="horizontal" aria-label="Graph height" tabindex="0"></div>
 <div class="summary">
 <i id="train-lamp" class="lamp"></i><strong id="train-status" role="status"></strong>
+<div id="replay" role="group" aria-label="Test flight">
+<button id="replay-play" class="icon small" data-tip="Play or pause this test flight" data-keys="Space" aria-label="Play or pause this test flight"></button>
 <span id="watching"></span><button id="newest" hidden>Newest</button>
+<select id="replay-pace" aria-label="Test flight speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+</div>
 <div id="train-feed" class="feed"></div>
+<button id="progress-toggle" class="icon small turns" data-icon="down" data-tip="Show or hide the graph" aria-label="Graph"></button>
 </div>
 <canvas id="train-graph" tabindex="0" role="slider" aria-label="Test flights to watch" aria-valuemin="0"></canvas>
 </section>
-<aside id="lesson" data-from="right" aria-label="Training">
-<div class="heading"><h2>Phases</h2></div>
-<div id="phases"></div>
-<div class="heading"><h2>Hardware</h2></div>
-<div id="train-hardware"></div>
-<div class="heading"><h2>Run</h2></div>
-<div id="train-fields"></div>
+<nav class="rail" data-from="right" aria-label="Settings groups">
+<div id="train-groups" class="groups"></div>
+<button id="train-side-toggle" class="icon" data-icon="panel" data-tip="Show or hide the sidebar" data-keys="S" aria-label="Sidebar"></button>
+</nav>
+<aside id="train-side" class="side" data-from="right" aria-label="Settings">
+<div id="train-side-handle" class="handle upright" role="separator" aria-orientation="vertical" aria-label="Sidebar width" tabindex="0"></div>
+<section class="outliner" aria-label="Phases">
+<div class="heading"><h2>Phases</h2><button id="phases-toggle" class="icon small turns" data-icon="down" data-tip="Show or hide the phases" aria-label="Phases"></button></div>
+<div id="phases" class="items"></div>
+</section>
+<section id="train-details" class="details" aria-label="Details">
+<div id="phases-handle" class="handle flat outliner-handle" role="separator" aria-orientation="horizontal" aria-label="Phases height" tabindex="0"></div>
+<div class="heading"><h2 id="train-title" class="details-title"></h2></div>
+<div id="train-sheets" class="fields"></div>
+</section>
 </aside>
 </main>
 </div>
@@ -118,6 +138,7 @@
 </main>
 <div id="menu" popover role="dialog" aria-label="Menu"></div>
 <template id="help-page">
+<div data-only="sandbox">
 <div class="touch">
 <h3>Touch</h3>
 <dl>
@@ -157,6 +178,34 @@
 <dt><kbd>T</kbd></dt><dd>Live or full graph</dd>
 <dt><kbd>S</kbd><kbd>G</kbd><kbd>L</kbd></dt><dd>Sidebar, graph, live data</dd>
 </dl>
+</div>
+<div data-only="train">
+<h3>Mouse and touch</h3>
+<dl>
+<dt>Click</dt><dd>Pick a drone</dd>
+<dt>Double-click</dt><dd>Show only that drone and follow it</dd>
+<dt>Drag</dt><dd>Look around</dd>
+<dt>Right-drag</dt><dd>Slide the view. Two fingers on a touchscreen</dd>
+<dt>Scroll</dt><dd>Zoom. Pinch on a touchscreen</dd>
+</dl>
+<h3>Keys</h3>
+<dl>
+<dt><kbd>Space</kbd></dt><dd>Play or pause the test flight</dd>
+<dt><kbd>R</kbd></dt><dd>Replay it from the start</dd>
+<dt><kbd>[</kbd><kbd>]</kbd></dt><dd>Play slower or faster</dd>
+<dt><kbd>,</kbd><kbd>.</kbd></dt><dd>Last or next drone</dd>
+<dt><kbd>I</kbd></dt><dd>Show only one drone</dd>
+<dt><kbd>C</kbd></dt><dd>Keep the camera with one drone</dd>
+<dt><kbd>F</kbd></dt><dd>Zoom to the drone you picked</dd>
+<dt><kbd>+</kbd><kbd>-</kbd></dt><dd>Zoom</dd>
+<dt><kbd>Home</kbd></dt><dd>Show every drone</dd>
+<dt><kbd>Esc</kbd></dt><dd>Let go of the drone, or close a message</dd>
+<dt><kbd>←</kbd><kbd>→</kbd></dt><dd>Last or next test, when the graph is selected</dd>
+<dt><kbd>T</kbd></dt><dd>Live or full graph</dd>
+<dt><kbd>S</kbd><kbd>G</kbd></dt><dd>Sidebar, graph</dd>
+<dt><kbd>?</kbd></dt><dd>Show this list</dd>
+</dl>
+</div>
 </template>
 <div id="tip" role="tooltip"></div>
 <script type="module" src="/app.js"></script>

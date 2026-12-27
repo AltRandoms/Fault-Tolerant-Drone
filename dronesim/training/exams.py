@@ -2,6 +2,7 @@ from dataclasses import dataclass
 
 import torch
 
+from dronesim.training.failures import Failures
 from dronesim.training.hover import Hover
 from dronesim.training.targets import Targets
 
@@ -13,6 +14,11 @@ SETTLING = 5.0
 CLOSE_ENOUGH = 0.5
 MUST_HOLD = 0.95
 MUST_REACH = 0.99
+MUST_RECOVER = 0.9
+MUST_LAND = 0.9
+MOST_STRAYED = 5.0
+LAND_WITHIN = 20.0
+BROKEN = -1.0
 EVERY = 4
 PLACES = 500
 SHARES = 32767
@@ -25,10 +31,13 @@ class Marks:
     held: float
     reached: float | None = None
     seconds: float | None = None
+    recovered: float | None = None
+    landed: float | None = None
 
     @property
     def passed(self):
-        return self.held >= MUST_HOLD and (self.reached is None or self.reached >= MUST_REACH)
+        needed = (self.held, MUST_HOLD), (self.reached, MUST_REACH), (self.recovered, MUST_RECOVER), (self.landed, MUST_LAND)
+        return all(share is None or share >= least for share, least in needed)
 
 
 class HoverExam:
@@ -59,15 +68,17 @@ class HoverExam:
     def fly(self, policy):
         self.begin()
         task = self.task
-        alive = torch.ones(task.count, dtype=torch.bool, device=task.device)
+        self.alive = alive = torch.ones(task.count, dtype=torch.bool, device=task.device)
         total = torch.zeros(task.count, device=task.device)
         ended = torch.full((SHOWN,), -1, device=task.device)
         frames = [self.frame()]
         for tick in range(task.steps):
             reward, failed = task.move(policy(task.sees()))
             task.age += 1
-            ended = torch.where(alive[:SHOWN] & failed[:SHOWN], (tick + 1) // EVERY, ended)
+            ending = alive & failed
+            ended = torch.where(ending[:SHOWN], self.ending((tick + 1) // EVERY), ended)
             alive &= ~failed
+            self.finish(ending, (tick + 1) * task.tick)
             total += reward * alive
             self.watch((tick + 1) * task.tick)
             if (tick + 1) % EVERY == 0:
@@ -76,6 +87,12 @@ class HoverExam:
         share = lambda flights: flights[tested].float().mean().item()
         score = (100 * total[tested].mean() / (task.steps * task.full_reward)).item()
         return self.marks(policy, score, share(~alive), share(alive & self.good)), self.packed(frames, ended)
+
+    def ending(self, frame):
+        return torch.full((SHOWN,), frame, device=self.task.device)
+
+    def finish(self, ending, time):
+        pass
 
     def watch(self, time):
         if time > SETTLING:
@@ -127,8 +144,56 @@ class TargetsExam(HoverExam):
         return torch.cat([places[:, :3], shares, places[:, 3:]], dim=1).round().clamp(-SHARES, SHARES)
 
 
+class FailuresExam(TargetsExam):
+    longest = 3000
+
+    def __init__(self, device, count=EXAMS):
+        HoverExam.__init__(self, device, count)
+        self.healthy = TargetsExam(device, count)
+        self.tasks += self.healthy.tasks
+
+    def make_task(self, count, device):
+        task = Failures(count, device, EXAM_SEED, staying=0.5, healthy=0, spinning=0, front=0.5, cut_short=False, heights=(10.0, 16.0))
+        task.calm_start, task.latest = 2.0, 10.0
+        task.steps = min(self.longest, task.steps * 3 // 2)
+        order = torch.randperm(count, generator=torch.Generator().manual_seed(EXAM_SEED)).to(device)
+        task.after_first = task.after_first[order]
+        return task
+
+    def arrange(self):
+        self.landed = torch.zeros_like(self.good)
+        self.last_seconds = (self.task.steps - 200) * self.task.tick
+
+    def ending(self, frame):
+        return torch.where(self.task.landed[:SHOWN], -frame - 2, frame)
+
+    def finish(self, ending, time):
+        after = (self.task.flown - self.task.breaks_at) * self.task.tick
+        self.landed |= ending & self.task.landed & (after <= LAND_WITHIN)
+
+    def watch(self, time):
+        near = self.task.off() <= MOST_STRAYED
+        self.good &= near | (time <= self.last_seconds)
+
+    def marks(self, policy, score, crashed, good):
+        healthy = self.healthy.fly(policy)[0]
+        doomed = self.task.too_damaged[self.task.kind][SHOWN:]
+        fine = self.good[SHOWN:] & self.alive[SHOWN:]
+        landed = self.landed[SHOWN:]
+        crashed = (~self.alive[SHOWN:] & ~landed).float().mean().item()
+        return Marks(
+            score, crashed, healthy.held, healthy.reached, healthy.seconds,
+            fine[~doomed].float().mean().item(), landed[doomed].float().mean().item(),
+        )
+
+    def frame(self):
+        task, frame = self.task, super().frame()
+        frame[:, 7:11] = torch.where(task.working[:SHOWN] > 0, frame[:, 7:11], BROKEN * SHARES)
+        return frame
+
+
 def describe_replay(exam, task):
     return {
         "drones": SHOWN, "places": PLACES, "shares": SHARES, "numbers": exam.numbers,
-        "frame": EVERY * task.tick, "seconds": task.steps * task.tick,
+        "frame": EVERY * task.tick, "seconds": getattr(exam, "longest", task.steps) * task.tick,
     }

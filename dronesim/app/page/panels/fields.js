@@ -68,6 +68,26 @@ export function createFields(settle) {
     return { box, input };
   }
 
+  function choice(label, options, get, set) {
+    const buttons = options.map(([name, value]) => make("button", { type: "button", textContent: name, onclick: () => set(value) }));
+    watch(() => buttons.forEach((button, index) => button.setAttribute("aria-pressed", options[index][1] === get())));
+    const group = make("div", { className: "switch" }, ...buttons);
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", label);
+    return group;
+  }
+
+  function swatches(colors, get, set) {
+    return make("div", { className: "swatches" }, ...Object.entries(colors).map(([name, color]) => {
+      const button = make("button", { type: "button", onclick: () => set(name) });
+      button.style.setProperty("--swatch", color);
+      button.setAttribute("aria-label", `${name} accents`);
+      button.dataset.tip = name;
+      watch(() => button.setAttribute("aria-pressed", get() === name));
+      return button;
+    }));
+  }
+
   function row(label, control, { target, back, visible, help } = {}) {
     const name = target ? make("label", { htmlFor: target.id, textContent: label }) : make("span", { className: "label", textContent: label });
     if (help && help !== label) name.dataset.tip = help;
@@ -84,5 +104,5 @@ export function createFields(settle) {
     return node;
   }
 
-  return { number, row, watch, refresh, clear() { refreshers = []; } };
+  return { number, choice, swatches, row, watch, refresh, clear() { refreshers = []; } };
 }

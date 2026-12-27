@@ -12,11 +12,11 @@ class Targets(Hover):
     reach = 15.0
     cruising = 8.0
 
-    def __init__(self, count, device, seed, staying=0.25):
+    def __init__(self, count, device, seed, staying=0.25, **places):
         self.after_first = torch.full((count,), AREAS - 1, device=device)
         self.after_first[: int(count * staying)] = 0
         self.left = self.after_first.clone()
-        super().__init__(count, device, seed)
+        super().__init__(count, device, seed, **places)
 
     def fresh_goal(self):
         goal = super().fresh_goal()
@@ -24,7 +24,7 @@ class Targets(Hover):
         return goal
 
     def fresh_places(self):
-        spot, first = self.fresh_goal(), self.fresh_goal()
+        spot, first = self.fresh_spot(), self.fresh_goal()
         return spot, torch.where(self.after_first[:, None] > 0, first, spot)
 
     def restart(self, rows):

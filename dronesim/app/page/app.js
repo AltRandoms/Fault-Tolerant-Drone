@@ -64,9 +64,17 @@ const app = {
   brush: "Hill",
   moving: (where) => (where === "train" ? train.moving() : where !== "sandbox" && !calm()),
   poses(where, now) {
-    if (where === "train") return train.poses(now);
+    if (where === "train") return train.poses();
     const waiting = idle(accent(), 7, now / 1000, calm());
     return where === "menu-train" ? waiting.many() : waiting.one();
+  },
+
+  crowd: {
+    picked: () => train.crowd.picked(),
+    followed: () => train.crowd.followed(),
+    pick: (index) => train.crowd.pick(index),
+    isolate: (index) => train.crowd.isolate(index),
+    trail: () => train.crowd.trail(),
   },
 
   locked: () => Boolean(result) && (playing || clock > 0),
@@ -101,6 +109,7 @@ const app = {
     app.look = { ...app.look, ...changes };
     save();
     panels.refresh();
+    train.refreshLook();
     show();
   },
   select(target) {
@@ -259,9 +268,14 @@ const panels = createPanels({ items: element("items"), title: element("details-t
 const data = createData(element("data"), make, (motor) => app.openMotor(motor));
 startTooltips(element("tip"));
 const train = createTrain({
-  page: element("train"), primary: element("train-play"), over: element("train-over"), phases: element("phases"), machine: element("train-hardware"), fields: element("train-fields"), card: element("train-card"),
+  page: element("train"), primary: element("train-play"), over: element("train-over"), phases: element("phases"), groups: element("train-groups"), details: element("train-details"), title: element("train-title"), sheets: element("train-sheets"), card: element("train-card"),
   status: element("train-status"), watching: element("watching"), feed: element("train-feed"), newest: element("newest"), graph: element("train-graph"), lamp: element("train-lamp"),
-}, { viewport, accent, refreshSwitch: (busy) => { element("busy").hidden = !busy; } });
+  play: element("replay-play"), pace: element("replay-pace"), solo: element("train-solo"), follow: element("train-follow"), overview: element("train-overview"), finish: element("finish"),
+}, {
+  viewport, accent, accents: ACCENTS, style: () => app.look, setStyle: (changes) => app.setLook(changes), showPath: () => effects.path,
+  refreshSwitch: (state) => { element("busy").hidden = !state; element("busy").className = state; },
+  namePhase: (name) => menu.phase(name), openSide: (open) => layout.open("side", open), sideOpen: () => layout?.sideOpen ?? true,
+});
 const sections = createSections({
   menu: element("home"), toolbar: element("toolbar"), switcher: element("modes"), thumb: element("thumb"),
   pages: { menu: element("home"), sandbox: element("sandbox"), train: element("train") },
@@ -269,30 +283,35 @@ const sections = createSections({
   viewport,
   cover: hiddenBy,
   enter(next, from) {
-    if (from === "sandbox") { setPlaying(false); menu.close(); }
-    if (next === "sandbox") layout?.apply(false);
+    if (from === "sandbox") setPlaying(false);
+    menu.close();
+    menu.enter(next);
+    if (next !== "menu") layout?.apply(false);
     if (next === "train") train.enter();
   },
 });
 const comfortSwitch = (label, key) => ({ label, get: () => comfort[key], set: (on) => setComfort({ [key]: on }) });
-const effectSwitch = (label, key) => ({ label, get: () => effects[key], set: (on) => { effects[key] = on; keepComfort(); } });
+const effectSwitch = (label, key, only) => ({ label, get: () => effects[key], set: (on) => { effects[key] = on; keepComfort(); }, only });
 const menu = createMenu({ root: element("menu"), button: element("menu-button"), name: element("scenario"), help: element("help-page") }, {
   useScenario: (name) => useScenario(sandbox.presets[name]),
   reset: () => useScenario({}, false),
   views: [
-    { label: "Show the whole flight", keys: "Home", run: () => fitView() },
-    { label: "Zoom to the selection", keys: "F", run: () => viewport.focus() },
+    { label: "Show the whole flight", keys: "Home", run: () => fitView(), only: "sandbox" },
+    { label: "Zoom to the selection", keys: "F", run: () => viewport.focus(), only: "sandbox" },
+    { label: "Show every drone", keys: "Home", run: () => train.watch.showAll(), only: "train" },
   ],
   switches: {
     view: [
-      { label: "Follow the drone", keys: "C", get: () => app.follow, set: (on) => { setFollow(on); save(); } },
-      { label: "Live data", keys: "L", get: () => data.open, set: () => data.toggle() },
-      { label: "Failure spotter", keys: "N", get: () => data.spotting, set: (on) => data.spot(on) },
+      { label: "Follow the drone", keys: "C", get: () => app.follow, set: (on) => { setFollow(on); save(); }, only: "sandbox" },
+      { label: "Show only one drone", keys: "I", get: () => train.watch.get().solo, set: (on) => train.watch.set({ solo: on }), only: "train" },
+      { label: "Follow one drone", keys: "C", get: () => train.watch.get().follow, set: (on) => train.watch.set({ follow: on }), only: "train" },
+      { label: "Live data", keys: "L", get: () => data.open, set: () => data.toggle(), only: "sandbox" },
+      { label: "Failure spotter", keys: "N", get: () => data.spotting, set: (on) => data.spot(on), only: "sandbox" },
       { label: "Graph", keys: "G", get: () => layout.graphOpen, set: (on) => layout.open("graph", on) },
       { label: "Sidebar", keys: "S", get: () => layout.sideOpen, set: (on) => layout.open("side", on) },
     ],
     comfort: [comfortSwitch("Less motion", "calm"), comfortSwitch("Stronger contrast", "strong"), comfortSwitch("Larger text", "large")],
-    effects: [effectSwitch("Wind", "wind"), effectSwitch("Flight path", "path"), effectSwitch("Propeller blur", "blur"), effectSwitch("Broken pieces", "pieces")],
+    effects: [effectSwitch("Wind", "wind", "sandbox"), effectSwitch("Flight path", "path"), effectSwitch("Propeller blur", "blur"), effectSwitch("Broken pieces", "pieces", "sandbox")],
   },
 });
 
@@ -331,6 +350,7 @@ function setComfort(changes) {
 
 function keepComfort() {
   remember(COMFORT, { ...comfort, effects });
+  viewport.refresh();
   show();
 }
 
@@ -659,10 +679,10 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Tab") document.body.classList.add("tabbing");
   if (menu.open) return;
   if (sections.open === "menu" && !event.ctrlKey && !event.altKey && !event.metaKey) sections.key(event);
-  if (sections.open === "train" && event.key.toLowerCase() === "t" && !event.ctrlKey && !event.altKey && !event.metaKey && !event.target.closest("input, select")) train.flip();
-  if (sections.open !== "sandbox") return;
+  if (!["sandbox", "train"].includes(sections.open)) return;
+  const sandboxed = sections.open === "sandbox";
   const typing = event.target.closest("input, select");
-  if ((event.ctrlKey || event.metaKey) && /^[zy]$/i.test(event.key) && !typing) {
+  if (sandboxed && (event.ctrlKey || event.metaKey) && /^[zy]$/i.test(event.key) && !typing) {
     event.preventDefault();
     if (event.shiftKey || event.key.toLowerCase() === "y") redo();
     else undo();
@@ -672,8 +692,17 @@ document.addEventListener("keydown", (event) => {
   if (event.key === " " && event.target.closest("button, summary")) return;
   const { selected } = app;
   const corner = { Numpad7: 1, Numpad9: 0, Numpad1: 2, Numpad3: 3 }[event.code];
-  if (corner !== undefined && !event.shiftKey) { event.preventDefault(); app.toggleMotor(corner); return; }
-  const actions = {
+  if (sandboxed && corner !== undefined && !event.shiftKey) { event.preventDefault(); app.toggleMotor(corner); return; }
+  const shared = {
+    g: () => layout.open("graph"),
+    s: () => layout.open("side"),
+    "?": () => menu.show("Help"),
+    "+": () => viewport.zoom(1 / 1.2),
+    "=": () => viewport.zoom(1 / 1.2),
+    "-": () => viewport.zoom(1.2),
+  };
+  const actions = !sandboxed ? { ...shared, ...train.keys } : {
+    ...shared,
     " ": togglePlay,
     Escape: () => (app.tool !== "select" ? app.setTool("select") : moveTo(0)),
     ArrowLeft: () => moveTo(clock - (event.shiftKey ? 1 : 0.05)),
@@ -684,20 +713,14 @@ document.addEventListener("keydown", (event) => {
     "]": () => changePace(1),
     r: () => { if (result) { moveTo(0); togglePlay(); } },
     c: () => element("follow").click(),
-    g: () => layout.open("graph"),
     t: () => timeline.flip(),
     l: () => data.toggle(),
     n: () => data.spot(!data.spotting),
-    "?": () => menu.show("Help"),
     1: () => app.setTool("select"),
     2: () => app.setTool("area"),
     3: () => app.setTool("ground"),
     f: () => viewport.focus(),
-    "+": () => viewport.zoom(1 / 1.2),
-    "=": () => viewport.zoom(1 / 1.2),
-    "-": () => viewport.zoom(1.2),
     Home: fitView,
-    s: () => layout.open("side"),
     b: () => {
       const motor = viewport.motorUnderPointer ?? (selected.kind === "motor" ? selected.index : null);
       if (motor !== null) app.toggleMotor(motor);
@@ -709,18 +732,16 @@ document.addEventListener("keydown", (event) => {
 });
 
 function hiddenBy(section) {
-  const [wide, high] = [element("work").clientWidth, element("work").clientHeight];
   const top = element("toolbar").offsetHeight;
   if (section === "menu") return innerWidth <= 860 ? [0, 0, 0, innerHeight * 0.56] : [Math.min(570, innerWidth * 0.44), 0, 0, 0];
-  if (section === "sandbox") return [0, top, hiddenEdges.right, hiddenEdges.bottom];
-  const lesson = element("lesson");
-  const progress = Math.min(high, element("progress").offsetHeight);
-  return lesson.offsetWidth >= wide ? [0, top, 0, Math.min(high, lesson.offsetHeight + progress)] : [0, top, lesson.offsetWidth, progress];
+  return [0, top, hiddenEdges.right, hiddenEdges.bottom];
 }
 
 function arrange({ right, bottom, glide }) {
   hiddenEdges = { right, bottom };
-  if (sections.open === "sandbox") viewport.cover(hiddenBy("sandbox"), glide);
+  if (sections.open && sections.open !== "menu") viewport.cover(hiddenBy(sections.open), glide);
+  train.marks();
+  train.draw();
   data.fit(element("work").clientWidth - right, element("work").clientHeight - bottom);
   if (sandbox) panels.marks();
 }
@@ -759,9 +780,9 @@ async function open() {
   panels.setup(sandbox.settings);
   layout = createLayout({
     work: element("work"),
-    side: element("side"),
-    handles: { side: element("side-handle"), outliner: element("outliner-handle"), graph: element("graph-handle") },
-    toggles: { side: [element("side-toggle")], outliner: [element("outliner-toggle")], graph: [element("graph-toggle")] },
+    sides: [element("side"), element("train-side")],
+    handles: { side: [element("side-handle"), element("train-side-handle")], outliner: [element("outliner-handle"), element("phases-handle")], graph: [element("graph-handle"), element("progress-handle")] },
+    toggles: { side: [element("side-toggle"), element("train-side-toggle")], outliner: [element("outliner-toggle"), element("phases-toggle")], graph: [element("graph-toggle"), element("progress-toggle")] },
     onChange: arrange,
   });
   layout.apply(false);

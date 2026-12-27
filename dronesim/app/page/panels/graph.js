@@ -178,6 +178,13 @@ export function createGraph(canvas, pick) {
       pen.fillStyle = tone("quiet");
       pen.fillText(Number(mark.toFixed(2)), box.left - 7, line);
     }
+    if (lane.goal) {
+      const line = Math.round(y(lane.goal)) + 0.5;
+      pen.setLineDash([4, 4]);
+      pen.strokeStyle = faded("green", 0.7);
+      pen.beginPath(); pen.moveTo(box.left, line); pen.lineTo(box.left + box.wide, line); pen.stroke();
+      pen.setLineDash([]);
+    }
     pen.lineWidth = 1.6;
     pen.lineJoin = "round";
     lane.lines.forEach((line) => trace(line, x, y, line.faint ? 0.25 : 1, y(Math.max(low, Math.min(high, 0))), lane.lines.length > 1 ? FILL.many : FILL.one));

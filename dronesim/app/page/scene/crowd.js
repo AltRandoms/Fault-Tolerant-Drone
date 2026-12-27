@@ -2,7 +2,7 @@ import { FEET } from "/scene/drone.js";
 import { COUNT } from "/scene/journey.js";
 
 const LEVEL = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-const SIZE = 6;
+export const SIZE = 6;
 const ACROSS = 6;
 const APART = 6;
 const CENTER = 14;
@@ -10,6 +10,7 @@ const FLYING = 9;
 const GOAL = 11;
 const HOVER_POWER = 0.45;
 const TURNING = 24;
+const TRAIL = 2;
 
 export const VIEWS = {
   sandbox: { yaw: 0.55, pitch: 0.3, distance: 9, middle: [0, 0, 10] },
@@ -33,8 +34,8 @@ function axesOf(quarters) {
   ];
 }
 
-const drone = (turns, power, down = false) => ({ failed: [], snapped: down ? [0, 1, 2, 3] : [], turns, power: down ? [0, 0, 0, 0] : power });
-const waiting = (index, accent) => ({ spot: [...place(index), -FEET * SIZE], axes: LEVEL, size: SIZE, accent, drone: drone([0, 0, 0, 0], [0, 0, 0, 0]) });
+const drone = (turns, power, down = false, failed = []) => ({ failed, snapped: down ? [0, 1, 2, 3] : [], turns, power: down ? [0, 0, 0, 0] : power });
+const waiting = (index, accent, size) => ({ spot: [...place(index), -FEET * size], axes: LEVEL, size, accent, drone: drone([0, 0, 0, 0], [0, 0, 0, 0]) });
 const each = (one) => Array.from({ length: COUNT }, (_, index) => one(index));
 
 export function idle(accent, size, seconds, still) {
@@ -46,7 +47,7 @@ export function idle(accent, size, seconds, still) {
       const [pace, start] = [0.8 + chance(index) * 0.6, chance(index + 40) * 6.28];
       return { spot: [...place(index), 9 + 0.35 * Math.sin(time * pace + start)], axes: leaning(0.05 * Math.sin(time * pace + start), 0.05 * Math.cos(time * pace * 0.8 + start)), size: SIZE, accent, drone: drone(spin.map((angle) => angle + index), Array(4).fill(HOVER_POWER)) };
     }),
-    parked: () => each((index) => waiting(index, accent)),
+    parked: (drawn) => each((index) => waiting(index, accent, drawn)),
   };
 }
 
@@ -54,7 +55,8 @@ export function createReplay(buffer, about) {
   const numbers = new Int16Array(buffer);
   const { drones, places, shares, numbers: wide, frame: gap, seconds } = about;
   const routes = wide > GOAL;
-  const ended = [...numbers.subarray(0, drones)];
+  const [ended, landed] = [[], []];
+  numbers.subarray(0, drones).forEach((value, index) => { landed[index] = value < -1; ended[index] = value < -1 ? -value - 2 : value; });
   const spins = each((index) => [0, 1, 2, 3].map((motor) => index + motor));
   let before = 0;
 
@@ -63,9 +65,21 @@ export function createReplay(buffer, about) {
     return numbers.subarray(start, start + wide);
   }
 
+  function trail(index) {
+    const last = ended[index] < 0 ? Math.round(seconds / gap) : ended[index];
+    const [x, y] = routes ? [0, 0] : place(index);
+    return Array.from({ length: Math.ceil(last / TRAIL) + 1 }, (_, step) => {
+      const frame = Math.min(last, step * TRAIL);
+      const [side, forward, height] = row(frame, index);
+      return { time: frame * gap, spot: [x + side / places, y + forward / places, height / places] };
+    });
+  }
+
   return {
     seconds,
-    poses(time, accent) {
+    trail,
+    shown: routes ? FLYING : drones,
+    poses(time, accent, size) {
       const passed = Math.max(0, time - before);
       before = time;
       const exact = Math.min(Math.max(0, time) / gap, Math.round(seconds / gap));
@@ -81,13 +95,15 @@ export function createReplay(buffer, about) {
         const height = mixed[2] / places;
         const over = exact >= last;
         const down = over && height < 1;
+        const failed = [0, 1, 2, 3].filter((motor) => from[7 + motor] < 0);
+        const safe = over && landed[index];
         const power = mixed.slice(7, GOAL).map((value) => Math.max(0, value / shares));
         spins[index] = spins[index].map((angle, motor) => angle + passed * TURNING * Math.sqrt(power[motor]));
         const goal = routes && !over && index < FLYING ? Array.from(from.subarray(GOAL), (value) => value / places) : null;
         const unseen = (over && !down) || (routes && index >= FLYING);
         return {
-          goal, spot: [x + mixed[0] / places, y + mixed[1] / places, Math.max(-FEET * SIZE, height)],
-          axes: axesOf(mixed.slice(3, 7)), size: unseen ? 0 : SIZE, accent, drone: drone(spins[index], power, down),
+          goal, spot: [x + mixed[0] / places, y + mixed[1] / places, Math.max(-FEET * size, height)],
+          axes: axesOf(mixed.slice(3, 7)), size: unseen ? 0 : size, gone: over && !safe, safe, accent, drone: drone(spins[index], safe ? [0, 0, 0, 0] : power, down && !safe, failed),
         };
       });
     },

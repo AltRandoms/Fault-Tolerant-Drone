@@ -5,6 +5,7 @@ const PLACES = ["sandbox", "train"];
 const LEAVE = { duration: 200, easing: "cubic-bezier(0.7, 0, 0.84, 0)", fill: "both" };
 const ENTER = { duration: 300, easing: "cubic-bezier(0.16, 1, 0.3, 1)", fill: "both" };
 const EDGES = { right: "translateX(calc(100% + var(--rail)))", bottom: "translateY(100%)" };
+const SWAP = { duration: 200, easing: "ease-out", fill: "both" };
 const [FROM_MENU, BETWEEN, PEEK] = [850, 700, 650];
 
 export function createSections({ menu, toolbar, switcher, thumb, pages }, { viewport, cover, enter }) {
@@ -51,6 +52,15 @@ export function createSections({ menu, toolbar, switcher, thumb, pages }, { view
     });
   }
 
+  function swap(from, into) {
+    const parts = (page) => [...page.querySelectorAll("[data-from]")];
+    parts(from).forEach((part) => play(part, [{ opacity: 0 }, { opacity: 0 }], SWAP));
+    parts(into).forEach((part) => {
+      if (part.dataset.from === "fade") play(part, [{ opacity: 0 }, {}], SWAP);
+      else [...part.children].forEach((child) => play(child, [{ opacity: 0 }, {}], SWAP));
+    });
+  }
+
   function go(next, instant = false) {
     if (next === open || !(next in pages)) return;
     const from = open;
@@ -75,11 +85,12 @@ export function createSections({ menu, toolbar, switcher, thumb, pages }, { view
       if (from === "menu") {
         play(menu, [{}, { opacity: 0, transform: "translateX(-32px)" }], LEAVE);
         play(toolbar, [{ transform: "translateY(-100%)" }, {}], { ...ENTER, delay: 350 });
-      } else slide(pages[from], false);
+      } else if (next === "menu") slide(pages[from], false);
+      else swap(pages[from], pages[next]);
       if (next === "menu") {
         play(menu, [{ opacity: 0, transform: "translateX(-32px)" }, {}], { ...ENTER, delay: 350 });
         play(toolbar, [{}, { transform: "translateY(-100%)" }], LEAVE);
-      } else slide(pages[next], true, time - 380);
+      } else if (from === "menu") slide(pages[next], true, time - 380);
       moving = setTimeout(() => { settle(); focus(); }, time + 20);
     } else {
       settle();
