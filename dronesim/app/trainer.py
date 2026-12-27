@@ -69,6 +69,7 @@ class Trainer:
         self.gauge_folder = Path(runs) / "speed"
         self.remembered = {}
         self.recordings = Path(runs) / "recordings"
+        self.leftovers = False
 
     def folders(self, phase):
         return sorted((path.parent for path in (self.runs / phase).glob("*/plan.json")), reverse=True)
@@ -112,6 +113,8 @@ class Trainer:
             raise ValueError("The speed test is still running")
 
     def launch(self, folder, machine):
+        if self.leftovers:
+            self.discard()
         self.told_to_stop = False
         self.lines_before = len(read_log(folder))
         self.practicing = folder.parent.name
@@ -120,7 +123,22 @@ class Trainer:
     def recorded(self, folder):
         return self.recordings / folder.parent.name / folder.name
 
+    def leave(self):
+        self.pause()
+        with self.lock:
+            self.discard()
+            self.leftovers = self.working
+            if self.leftovers:
+                threading.Thread(target=self.clean_up, args=(self.worker,), daemon=True).start()
+
+    def clean_up(self, worker):
+        worker.wait()
+        with self.lock:
+            if self.leftovers and self.worker is worker:
+                self.discard()
+
     def discard(self, phase=None):
+        self.leftovers = False
         unwanted = self.recordings / phase if phase else self.recordings
         for _ in range(20):
             shutil.rmtree(unwanted, ignore_errors=True)
@@ -215,7 +233,7 @@ class Trainer:
         elif wish == "pause":
             self.pause()
         elif wish == "discard":
-            self.discard()
+            self.leave()
         elif wish == "fit":
             self.fit(request.get("hardware") or {}, phase)
         elif wish == "stop_fit":

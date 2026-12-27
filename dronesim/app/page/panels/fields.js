@@ -26,11 +26,12 @@ export function createFields(settle) {
     if (axis) box.style.setProperty("--axis", axis);
     if (unit) box.append(make("span", { textContent: UNITS[unit] || unit }));
     const keep = (value) => Math.min(high, Math.max(low, tidy(wraps ? ((value % 360) + 360) % 360 : value, step)));
+    const held = () => (get() === "" ? low : get());
     let grab = null;
     input.onpointerdown = (event) => {
       if (event.button !== 0 || document.activeElement === input) return;
       event.preventDefault();
-      grab = { x: event.clientX, y: event.clientY, from: get(), moved: false, touch: event.pointerType === "touch" };
+      grab = { x: event.clientX, y: event.clientY, from: held(), moved: false, touch: event.pointerType === "touch" };
       input.setPointerCapture(event.pointerId);
     };
     input.onpointermove = (event) => {
@@ -57,13 +58,13 @@ export function createFields(settle) {
       if (event.key === "Escape") { input.value = get(); input.blur(); event.stopPropagation(); }
       if (event.key === "ArrowUp" || event.key === "ArrowDown") {
         event.preventDefault();
-        set(keep(get() + (event.key === "ArrowUp" ? step : -step)), false);
+        set(keep(held() + (event.key === "ArrowUp" ? step : -step)), false);
         input.value = get();
       }
     };
     watch(() => {
       if (document.activeElement !== input) input.value = get();
-      box.style.setProperty("--share", (get() - low) / (high - low));
+      box.style.setProperty("--share", (held() - low) / (high - low));
     });
     return { box, input };
   }

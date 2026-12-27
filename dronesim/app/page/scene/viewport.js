@@ -25,6 +25,8 @@ const STEER = 500;
 const JUMP = 3;
 const CATCH_UP = 160;
 const CLOSE_UP = 16;
+const LONGEST_FRAME = 50;
+const IN_THE_WAY = 0.8;
 const BEHIND = { pitch: 0.24, distance: 13 };
 const EDGE = 20;
 const GRAVITY = 9.81;
@@ -395,7 +397,7 @@ export function createViewport(canvas, labels, actions) {
     const { spot } = shownPoses[index];
     if (trail?.index !== index) trail = { index, spot, lead: minus(camera.middle, spot), hold: [0, 0, 0], at: now, nose: null };
     if (Math.hypot(...minus(spot, trail.spot)) > JUMP) trail.lead = add(trail.lead, minus(trail.spot, spot));
-    const share = calm() ? 1 : 1 - Math.exp((trail.at - now) / CATCH_UP);
+    const share = calm() ? 1 : 1 - Math.exp(-Math.min(now - trail.at, LONGEST_FRAME) / CATCH_UP);
     trail.lead = add(trail.lead, minus(trail.hold, trail.lead), share);
     camera.middle = add(spot, trail.lead);
     Object.assign(trail, { spot, at: now });
@@ -403,9 +405,10 @@ export function createViewport(canvas, labels, actions) {
     const nose = actions.crowd.heading();
     if (nose === null) { trail.nose = null; return; }
     if (trail.nose === null) trail.rest = 0;
-    if (trail.nose === null || Math.abs(nose - trail.nose) > 1) trail.beside = camera.yaw - nose - Math.round((camera.yaw - nose) / (2 * Math.PI)) * 2 * Math.PI;
+    const cut = actions.crowd.cut();
+    if (trail.nose === null || cut !== trail.cut) trail.beside = camera.yaw - nose - Math.round((camera.yaw - nose) / (2 * Math.PI)) * 2 * Math.PI;
     trail.beside += (trail.rest - trail.beside) * share;
-    trail.nose = nose;
+    [trail.nose, trail.cut] = [nose, cut];
     camera.yaw = nose + trail.beside;
     if (Math.abs(trail.rest - trail.beside) > 0.005) dirty = true;
   }
@@ -843,6 +846,15 @@ export function createViewport(canvas, labels, actions) {
     return share;
   }
 
+  function clearTheWay() {
+    const kept = where === "train" && !trip?.moves ? actions.crowd.followed() : null;
+    if (kept === null) return;
+    shownPoses = shownPoses.map((pose, index) => {
+      const share = index === kept || !pose.size ? 1 : limit(Math.hypot(...minus(pose.spot, lens.eye)) / (pose.size * IN_THE_WAY) - 1, 0, 1);
+      return share < 1 ? { ...pose, size: pose.size * share } : pose;
+    });
+  }
+
   function drawCrowd() {
     const now = performance.now();
     const share = trip ? travelled(now) : 1;
@@ -852,6 +864,7 @@ export function createViewport(canvas, labels, actions) {
     const goal = where === "sandbox" ? 1 : 0;
     tall = trip?.moves ? trip.tall + (goal - trip.tall) * smooth(share) : goal;
     aim();
+    clearTheWay();
     renderer.begin(lens.matrix, lens.eye, { middle: camera.middle, lens: lens.rays });
     drawHills();
     const alive = shownPoses.filter((pose) => pose.size > 0.05);

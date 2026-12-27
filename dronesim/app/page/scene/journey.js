@@ -28,6 +28,9 @@ export function blendPose(from, to, share) {
     size: mix(from.size, to.size, share),
     accent: mixed(from.accent, to.accent, share),
     axes: mixedAxes(from.axes, to.axes, share),
+    goal: to.size ? to.goal : null,
+    gone: to.gone,
+    safe: to.safe,
   };
 }
 

@@ -51,7 +51,11 @@ const GROUPS = {
 };
 const SIZES = { low: 1, high: 8, step: 0.5, unit: "×" };
 const WINDOW = 40;
+const WINDOW_SHARE = 0.1;
 const READ_EVERY = 80;
+const RETRIES = 5;
+const IDLE = 3000;
+const RETRY_AFTER = 2000;
 const SHARES = { Held: "held", Reached: "reached", Recovered: "recovered", Landed: "landed" };
 const GOALS = { Held: "hold", Reached: "reach", Recovered: "recover", Landed: "land" };
 
@@ -85,6 +89,9 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
   let interrupted = "";
   let leaving = false;
   let question = null;
+  let questions = 0;
+  let asks = 0;
+  let gone = true;
   let excused = false;
   let path = null;
   let readAt = 0;
@@ -94,6 +101,9 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
   let timer = null;
   let asking = false;
   let fetching = false;
+  let loaded = "";
+  let misses = 0;
+  let cut = 0;
   let problem = "";
   let outputs = {};
   let feed = null;
@@ -224,7 +234,7 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
   function buildLooks() {
     lookKit.clear();
     const drawn = lookKit.number({ ...SIZES, get: () => view.size, set: (size) => setView({ size }) });
-    const which = lookKit.number({ low: 1, high: count(), step: 1, get: () => (view.picked ?? 0) + 1, set: (number) => setView({ picked: number - 1 }) });
+    const which = lookKit.number({ low: 1, high: count(), step: 1, get: () => (view.picked === null ? "" : view.picked + 1), set: (number) => setView({ picked: number - 1 }) });
     const fold = (name, ...rows) => make("details", { open: true }, make("summary", { innerHTML: ICONS.down }, name), ...rows);
     looks.replaceChildren(
       fold("Drones",
@@ -336,8 +346,11 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
 
   function tellFinish() {
     const now = untold();
-    const story = question ? question.title : now ? `${phase} ${now.phase} ${storyOf(now)} ${now.tests?.length}` : "";
-    if (story === told) return;
+    const story = question ? `question ${question.id}` : now ? `${phase} ${now.phase} ${storyOf(now)} ${now.tests?.length}` : "";
+    if (story === told) {
+      if (question) finish.querySelector("p").textContent = question.text();
+      return;
+    }
     told = story;
     if (finish.contains(document.activeElement)) primary.focus({ preventScroll: true });
     finish.hidden = !story;
@@ -348,7 +361,7 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
       finish.replaceChildren(make("div", { className: "title", innerHTML: ICONS[icon] }, make("h2", { textContent: title }), closer()), make("p", { textContent: text }), make("div", { className: "actions" }, ...actions));
     };
     if (question) {
-      message("short", "warn", question.title, question.text, ...question.answers.map(([label, answer], at) => button(label, () => { dismiss(); answer?.(); }, !at)));
+      message("short", "warn", question.title, question.text(), ...question.answers.map(([label, answer], at) => button(label, () => { dismiss(); answer?.(); }, !at)));
       return;
     }
     const { name, passing, failing, next } = PHASES[now.phase];
@@ -416,6 +429,7 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
     gather();
     [watched, fitted, problem, other, halted] = [null, null, "", null, false];
     question = null;
+    asking = false;
     keep();
     buildCard();
     drawPhases();
@@ -445,7 +459,7 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
     status.textContent = status.dataset.tip = problem || (run.status === "stopped" ? run.problem : now);
     lamp.className = `lamp ${problem || run.status === "stopped" ? "crashed" : run.status === "training" ? "flying" : run.status === "finished" && passed() ? "landed" : ""}`;
     const chosen = watchedPoint();
-    watching.textContent = !chosen ? "" : chosen.round ? `Round ${chosen.round}` : PHASES[phase].before;
+    watching.textContent = !chosen ? "" : `${chosen.round ? `Round ${chosen.round}` : PHASES[phase].before}${misses && !loaded ? ", couldn't load" : ""}`;
     newest.hidden = watched === null;
     const [last, crash] = [run.score?.at(-1), run.crashed?.filter((share) => share !== null).at(-1)];
     outputs.Round.textContent = run.plan ? `${rounds} / ${run.plan.rounds}` : "–";
@@ -498,32 +512,44 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
     points = [...known, ...(run.quick || []).filter(({ round }) => !rounds.has(round))].sort((a, b) => a.round - b.round);
   }
 
+  const keyOf = (point) => (point ? `${phase}/${run.run}/${point.round}` : phase);
+
+  function missed(key) {
+    const cue = cued;
+    swap(null, "");
+    [shown, cued] = ["", cue];
+    misses += 1;
+    words();
+    if (misses <= RETRIES) setTimeout(() => { if (!shown && keyOf(watchedPoint()) === key) load(); }, RETRY_AFTER);
+  }
+
   async function load() {
     if (!opened) return;
-    const watching = watched === null && busy() && replay && !halted && clock < replay.seconds && shown.startsWith(`${phase}/${run.run}/`);
+    const watching = watched === null && busy() && replay && clock < replay.seconds && loaded.startsWith(`${phase}/${run.run}/`);
     if (!watching || !find(current)) current = recorded().at(-1)?.round ?? null;
     const point = watchedPoint();
-    const key = point ? `${phase}/${run.run}/${point.round}` : phase;
+    const key = keyOf(point);
     if (key === shown) return;
     shown = key;
-    if (!point) { swap(null); return; }
+    if (!point) { swap(null, key); return; }
     if (fetching) return;
     fetching = true;
     try {
       const response = await fetch(`/training/flights/${phase}/${encodeURIComponent(run.run)}/${point.round}`);
       if (!response.ok) throw new Error("Missing");
       const numbers = await response.arrayBuffer();
-      if (shown === key) swap(createReplay(numbers, about().replay));
+      if (shown === key) { swap(createReplay(numbers, about().replay), key); misses = 0; }
     } catch {
-      if (shown === key) shown = "";
+      if (shown === key) missed(key);
     }
     fetching = false;
     if (shown && shown !== key) { shown = ""; load(); }
   }
 
-  function swap(next) {
+  function swap(next, key) {
     const many = count();
-    replay = next;
+    [replay, loaded] = [next, key];
+    cut += 1;
     path = null;
     if (view.picked !== null && view.picked >= count()) Object.assign(view, { picked: null, solo: false, follow: false, chase: false });
     if (many !== count()) buildLooks();
@@ -550,27 +576,34 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
 
   function restart() {
     [clock, rest, playing] = [0, 0, true];
+    cut += 1;
     blend();
     flightWords();
   }
 
   async function ask(request) {
+    if (!request && asking) return;
     const asked = phase;
+    asks += 1;
+    const turn = asks;
+    const late = () => asked !== phase || turn !== asks;
     asking = Boolean(request);
     if (request) words();
     clearTimeout(timer);
     try {
       const response = await fetch(request ? "/training" : `/training/${asked}`, request ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phase: asked, ...request }) } : {});
       const answer = await response.json();
-      if (asked !== phase) return;
+      if (late()) return;
       asking = false;
       problem = response.ok ? "" : answer.error;
       if (response.ok) accept(answer);
       else words();
-      if (run.busy || busy() || measuring() || !response.ok) timer = setTimeout(ask, page.classList.contains("on") ? 1000 : 3000);
+      const active = run.busy || busy() || measuring() || !response.ok;
+      if (active || (!gone && !document.hidden)) timer = setTimeout(ask, active && page.classList.contains("on") ? 1000 : IDLE);
     } catch {
-      if (asked !== phase) return;
+      if (late()) return;
       asking = false;
+      if (gone && request?.do === "pause") leaving = true;
       problem = "The app has stopped. Start app.py again and this page will reconnect by itself.";
       words();
       timer = setTimeout(ask, 2000);
@@ -583,12 +616,14 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
   const clips = (count) => `${count} recording${count === 1 ? "" : "s"}`;
 
   function startOver() {
+    if (!facts) return;
     const unfinished = ["paused", "stopped"].includes(run.status) && Boolean(run.score?.length);
     const count = recorded().filter(({ test }) => !test).length;
     if (!unfinished && !count) { begin(); return; }
     question = {
+      id: questions += 1,
       title: "Start a new run?",
-      text: [unfinished && `This one is at ${reached(run)}. It stays saved, but Train shows only the newest run.`, count && `Its ${clips(count)} will be deleted.`].filter(Boolean).join(" "),
+      text: () => [unfinished && `This one is at ${reached(run)}. It stays saved, but Train shows only the newest run.`, count && `Its ${clips(count)} will be deleted.`].filter(Boolean).join(" "),
       answers: [unfinished ? ["Continue this run", press] : ["Keep recordings"], ["Start new run", begin]],
     };
     words();
@@ -597,8 +632,9 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
   function mayLeave(go) {
     if (excused || !run.recordings) { excused = false; return true; }
     question = {
+      id: questions += 1,
       title: "Leave Train?",
-      text: `${run.busy ? "Training will finish this round and pause. " : ""}Your ${clips(run.recordings)} will be deleted. What it learned and the test flights stay saved.`,
+      text: () => `${run.busy ? "Training will finish this round and pause. " : ""}Your ${clips(run.recordings)} will be deleted. What it learned and the test flights stay saved.`,
       answers: [["Stay"], ["Leave", () => { excused = true; go(); }]],
     };
     words();
@@ -607,6 +643,8 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
 
   async function discard() {
     [watched, current] = [null, null];
+    run = { ...run, recordings: 0, quick: run.quick?.map((point) => ({ ...point, recorded: false })) };
+    gather();
     await fetch("/training", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ do: "discard", phase }) }).catch(() => null);
     if (!run.busy) ask();
   }
@@ -618,14 +656,15 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
   }
 
   function press() {
-    if (primary.disabled) return;
+    if (!facts || primary.disabled) return;
     if (busy()) ask({ do: "pause" });
     else if (["paused", "stopped"].includes(run.status)) ask({ do: "resume", hardware });
     else startOver();
   }
 
   function look(round, again = false) {
-    if (round === watchedPoint()?.round) { if (again || !playing) replayNow(); return; }
+    misses = 0;
+    if (round === watchedPoint()?.round && loaded === keyOf(watchedPoint())) { if (again || !playing) replayNow(); return; }
     watched = round === recorded().at(-1)?.round ? null : round;
     if (watched === null) current = round;
     [cued, halted] = [true, false];
@@ -666,14 +705,14 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
     if (!plan || !feed || !page.classList.contains("on")) return;
     const { rounds } = run.plan || plan;
     const done = run.score?.length || 0;
-    const span = Math.min(WINDOW, rounds);
+    const span = Math.min(Math.max(WINDOW, Math.round(rounds * WINDOW_SHARE)), rounds);
     const chosen = watchedPoint();
     chart.show({
       lanes: feed.shown.map((name) => ({ name, ...channels[name], goal: 100 * (about().test[GOALS[name]] || 0), lines: series[name]() })),
       live: feed.live,
       from: feed.live ? Math.max(0, done - span) : 0,
       to: feed.live ? Math.max(span, done) : rounds,
-      now: Infinity,
+      now: done,
       head: chosen ? chosen.round : -1,
       least: 1,
       stamp: (round) => String(Math.round(round)),
@@ -695,6 +734,7 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
     event.stopPropagation();
     look(list[Math.max(0, Math.min(list.length - 1, next))].round);
   };
+  document.addEventListener("visibilitychange", () => { if (facts && !gone && !document.hidden) ask(); });
   primary.onclick = press;
   over.onclick = startOver;
   newest.onclick = () => look(recorded().at(-1).round);
@@ -704,9 +744,19 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
   chase.onclick = () => setView({ chase: !view.chase });
   overview.onclick = showAll;
 
+  async function learnFacts() {
+    for (;;) {
+      try {
+        const response = await fetch("/training/about");
+        if (response.ok) return await response.json();
+      } catch {}
+      await new Promise((resolve) => setTimeout(resolve, RETRY_AFTER));
+    }
+  }
+
   return {
     async setup() {
-      facts = await (await fetch("/training/about")).json();
+      facts = await learnFacts();
       const saved = recall(SAVED);
       const fits = (key, value) => (key === "drones" ? facts.drones.includes(value) : key === "worlds" ? facts.worlds.includes(value) : facts.limits.some((limit) => limit.key === key && value >= limit.low && value <= limit.high));
       phase = Object.hasOwn(PHASES, saved.phase) ? saved.phase : "hover";
@@ -725,16 +775,19 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
       drawPhases();
       kit.refresh();
       machineKit.refresh();
+      flightWords();
       words();
       await ask();
     },
     mayLeave,
+    get lanes() { return feed?.shown.length || 1; },
     leave() {
+      gone = true;
       leaving = asking;
       if (!asking && (run.busy || busy())) pauseOnLeaving();
-      if (run.recordings) discard();
+      discard();
     },
-    enter() { opened = true; leaving = false; if (facts) { load(); ask(); draw(); marks(); } },
+    enter() { opened = true; [leaving, gone] = [false, false]; if (facts) { load(); ask(); draw(); marks(); } },
     marks,
     refreshLook: () => { lookKit.refresh(); viewport.refresh(); },
     keys: {
@@ -756,6 +809,7 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
     crowd: {
       picked: () => view.picked,
       followed: () => (view.follow ? view.picked : null),
+      cut: () => cut,
       heading: () => (view.chase && replay ? replay.heading(view.picked, clock) : null),
       pick: (index) => { if (index !== null || !(view.solo || view.follow)) setView({ picked: index }); },
       isolate: (index) => setView({ picked: index, solo: true, follow: true }),

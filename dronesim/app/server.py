@@ -150,7 +150,8 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.reply(200, json.dumps(self.server.trainer.ask(wish)).encode())
         except (AttributeError, KeyError, OSError, OverflowError, RecursionError, TypeError, ValueError) as problem:
-            self.reply(400, json.dumps({"error": str(problem)}).encode(), Connection="close")
+            said = str(problem) if isinstance(problem, (OSError, ValueError)) else "The app didn't understand that request"
+            self.reply(400, json.dumps({"error": said}).encode(), Connection="close")
 
     def log_message(self, *details):
         pass

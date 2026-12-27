@@ -132,8 +132,7 @@ class Run:
         try:
             replace_file(self.recordings / name, lambda path: torch.save(self.learner.policy.network.state_dict(prefix="network."), path))
         except (OSError, RuntimeError):
-            if self.recordings.exists():
-                raise
+            pass
 
     def train(self, stop):
         if self.done == 0:

@@ -1,5 +1,6 @@
 import json
 import threading
+import time
 import urllib.error
 import urllib.request
 from dataclasses import asdict
@@ -258,3 +259,51 @@ def test_a_discarded_folder_does_not_stop_the_training(tmp_path, monkeypatch):
     run = Run(tmp_path, "cpu", tmp_path / "gone")
     run.record()
     assert not (tmp_path / "gone").exists()
+
+
+class Finishing(Asleep):
+    def __init__(self):
+        super().__init__()
+        self.done = threading.Event()
+
+    def close(self):
+        pass
+
+    def wait(self):
+        self.done.wait(5)
+        self.returncode = 0
+
+
+def leave_while_saving(trainer, monkeypatch):
+    monkeypatch.setattr("dronesim.app.trainer.subprocess.Popen", lambda *_, **__: Finishing())
+    trainer.ask({"do": "start"})
+    write(trainer, practiced(1))
+    left = trainer.ask({"do": "discard"})
+    late = trainer.recorded(trainer.folder())
+    late.mkdir(parents=True)
+    (late / "0001.flights").write_bytes(b"late")
+    return left
+
+
+def test_leaving_pauses_and_clears_recordings_that_come_late(trainer, monkeypatch):
+    assert leave_while_saving(trainer, monkeypatch)["status"] == "pausing"
+    trainer.worker.done.set()
+    for _ in range(100):
+        if not trainer.now()["recordings"]:
+            break
+        time.sleep(0.02)
+    assert trainer.now()["recordings"] == 0 and trainer.now()["status"] == "paused"
+
+
+def test_continuing_right_after_leaving_keeps_the_new_recordings(trainer, monkeypatch):
+    leave_while_saving(trainer, monkeypatch)
+    before = trainer.worker
+    before.returncode = 0
+    trainer.ask({"do": "resume"})
+    assert trainer.now()["recordings"] == 0
+    fresh = trainer.recorded(trainer.folder())
+    fresh.mkdir(parents=True, exist_ok=True)
+    (fresh / "0002.flights").write_bytes(b"new")
+    before.done.set()
+    time.sleep(0.1)
+    assert trainer.now()["recordings"] == 1

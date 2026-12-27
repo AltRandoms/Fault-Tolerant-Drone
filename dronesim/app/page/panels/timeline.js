@@ -54,6 +54,7 @@ export function createTimeline(canvas, bar, seek) {
 
   return {
     flip: feed.flip,
+    get lanes() { return feed.shown.length; },
     update(next) {
       state = next;
       const end = next.flight.time[next.flight.time.length - 1];

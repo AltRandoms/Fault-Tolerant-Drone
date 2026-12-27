@@ -11,7 +11,7 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header id="toolbar">
+<header id="toolbar" inert>
 <div class="start">
 <nav id="modes" class="cluster" aria-label="Sections">
 <i id="thumb"></i>
@@ -36,8 +36,8 @@
 </div>
 <div class="middle" data-for="train" hidden>
 <div class="cluster" role="group" aria-label="Training">
-<button id="train-play" class="primary" data-icon="play"><span>Train</span></button>
-<button id="train-over" class="icon" data-icon="back" data-tip="Start a new run" aria-label="Start over"></button>
+<button id="train-play" disabled class="primary" data-icon="play"><span>Train</span></button>
+<button id="train-over" disabled class="icon" data-icon="back" data-tip="Start a new run" aria-label="Start over"></button>
 </div>
 </div>
 <div class="ends">
@@ -59,6 +59,7 @@
 <section id="stage" aria-label="Scene">
 <canvas id="scene" tabindex="0" role="img" aria-label="3D view of the drone and its route. Live data lists the numbers."></canvas>
 <canvas id="labels" aria-hidden="true"></canvas>
+<p id="trouble" class="failed" role="alert" hidden></p>
 </section>
 <main id="sandbox" class="section" aria-label="Sandbox">
 <h1 class="unseen">Sandbox</h1>

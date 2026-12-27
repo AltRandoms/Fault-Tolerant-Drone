@@ -245,9 +245,11 @@ export function createPanels({ items, title, search, fields, groups, details }, 
 
   function found(query) {
     const words = query.toLowerCase().split(/\s+/);
-    const hits = Object.values(settings).filter((item) => ["slider", "choice"].includes(item.type) && words.every((word) => `${item.label} ${SHORT[item.key] || ""} ${item.group} ${Object.values(TILES[item.key] || {}).flat().join(" ")}`.toLowerCase().includes(word)));
+    const hits = Object.values(settings).filter((item) => ["slider", "choice"].includes(item.type) && words.every((word) => `${item.label} ${SHORT[item.key] || ""} ${item.group} ${naming(item) || ""} ${START.includes(item.key) ? "location" : ""} ${(item.options || []).join(" ")} ${Object.values(TILES[item.key] || {}).flat().join(" ")}`.toLowerCase().includes(word)));
     const groups = new Map();
     hits.forEach((item) => groups.set(item.group, [...(groups.get(item.group) || []), () => (TILES[item.key] ? make("div", { className: "tile-grid" }, tiles(item.key)) : setting(item.key, naming(item)))]));
+    const looks = Object.entries({ accent: "look accent color", size_drawn: "look drawn size" }).filter(([, text]) => words.every((word) => text.includes(word)));
+    if (looks.length) groups.set("Look", looks.map(([name]) => special[name]));
     return [...groups];
   }
 

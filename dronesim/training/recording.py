@@ -116,7 +116,7 @@ def main():
     threading.Thread(target=listen, daemon=True).start()
     try:
         keep_recording(phase, folder, log, ended)
-    except (Discarded, FileNotFoundError):
+    except (Discarded, OSError):
         pass
 
 

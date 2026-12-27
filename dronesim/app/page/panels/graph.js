@@ -73,6 +73,7 @@ export function createFeed(root, name, channels, start, onChange) {
     remember(SAVED, { ...recall(SAVED), [name]: { shown, live } });
     mark();
     onChange();
+    dispatchEvent(new Event("lanes"));
   }
   function toggle(channel) {
     if (!shown.includes(channel)) shown = [...shown, channel].slice(-MOST);
@@ -140,6 +141,16 @@ export function createGraph(canvas, pick) {
       pen.restore();
     });
     if (!dots) return;
+    if (reach() > xs[last]) {
+      const [from, to, level] = [Math.max(box.left, x(xs[last])), x(reach()), y(ys[last])];
+      pen.save();
+      pen.fillStyle = color;
+      pen.globalAlpha = share * fill * AHEAD;
+      pen.fillRect(from, Math.min(level, base), to - from, Math.abs(base - level));
+      pen.globalAlpha = share * AHEAD;
+      pen.beginPath(); pen.moveTo(from, level); pen.lineTo(to, level); pen.stroke();
+      pen.restore();
+    }
     for (let index = first; index <= last; index += 1) {
       if (xs[index] < view.from) continue;
       const picked = Math.abs(xs[index] - view.head) < 1e-6;
