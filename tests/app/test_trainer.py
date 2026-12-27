@@ -9,8 +9,11 @@ import pytest
 from dronesim.app.server import make_server
 from dronesim.app.trainer import Trainer, planned
 from dronesim.training import hardware
-from dronesim.training.fit import ROUNDS_NEEDED, best_plan
-from dronesim.training.run import Plan
+from dronesim.training.fit import best_plan
+from dronesim.training.phases import PHASES
+from dronesim.training.run import START, Plan
+
+ROUNDS_NEEDED = PHASES["hover"].rounds_needed
 
 
 class Asleep:
@@ -37,7 +40,7 @@ def trainer(tmp_path, monkeypatch):
 
 
 def write(trainer, *lines):
-    with open(trainer.folder / "log.jsonl", "a") as file:
+    with open(trainer.folder() / "log.jsonl", "a") as file:
         file.writelines(json.dumps(line) + "\n" for line in lines)
 
 
@@ -50,7 +53,7 @@ def exam_line(number):
 
 
 def test_a_run_goes_through_every_status(trainer):
-    assert trainer.now() == {"status": "none"}
+    assert trainer.now()["status"] == "none"
     assert trainer.ask({"do": "start", "plan": {"rounds": 20}})["status"] == "starting"
     write(trainer, exam_line(0), practiced(1))
     assert trainer.now()["status"] == "training"
@@ -64,9 +67,17 @@ def test_a_run_goes_through_every_status(trainer):
 
 def test_a_run_that_breaks_says_why(trainer):
     trainer.start({})
-    (trainer.folder / "problems.txt").write_text("Traceback\nRuntimeError: out of memory\n")
+    (trainer.folder() / "problems.txt").write_text("Traceback\nRuntimeError: out of memory\n")
     trainer.worker.returncode = 1
     assert trainer.now()["status"] == "stopped" and "out of memory" in trainer.now()["problem"]
+
+
+def test_a_graphics_card_fault_is_explained(trainer):
+    trainer.start({})
+    lines = ["Traceback", "torch.AcceleratorError: CUDA error: an illegal memory access was encountered", "Returning 700 from cuStreamSynchronize"]
+    (trainer.folder() / "problems.txt").write_text("\n".join(lines))
+    trainer.worker.returncode = 1
+    assert "graphics card" in trainer.now()["problem"]
 
 
 def test_only_one_run_trains_at_a_time(trainer):
@@ -79,15 +90,32 @@ def test_only_one_run_trains_at_a_time(trainer):
 def test_starting_over_keeps_the_old_run(trainer):
     trainer.start({"seed": 1})
     trainer.pause()
-    old = trainer.folder
+    old = trainer.folder()
     trainer.start({"seed": 2})
-    assert old.exists() and trainer.folder != old and trainer.now()["plan"]["seed"] == 2
+    assert old.exists() and trainer.folder() != old and trainer.now()["plan"]["seed"] == 2
+
+
+def test_targets_opens_once_hover_has_passed_and_starts_from_that_policy(trainer):
+    assert not trainer.now("targets")["phases"]["targets"]["open"]
+    trainer.start({"rounds": 20})
+    hover = trainer.folder()
+    write(trainer, exam_line(10), {**exam_line(20), "passed": False})
+    (hover / "round-0010.pt").write_text("good")
+    (hover / "round-0020.pt").write_text("worse")
+    assert trainer.now()["phases"] == {"hover": {"open": True, "passed": True}, "targets": {"open": True, "passed": False}}
+    trainer.pause()
+    answer = trainer.ask({"do": "start", "phase": "targets"})
+    assert answer["status"] == "starting" and answer["plan"]["rounds"] == PHASES["targets"].rounds
+    assert (trainer.folder("targets") / START).read_text() == "good"
+    assert trainer.now("hover")["status"] == "finished" and trainer.now("hover")["busy"] == "targets"
+    with pytest.raises(ValueError):
+        trainer.start({})
 
 
 def test_a_half_written_line_is_ignored(trainer):
     trainer.start({})
     write(trainer, practiced(1))
-    with open(trainer.folder / "log.jsonl", "a") as file:
+    with open(trainer.folder() / "log.jsonl", "a") as file:
         file.write('{"kind": "round", "ro')
     assert trainer.now()["score"] == [5.0]
 
@@ -111,19 +139,19 @@ def address(tmp_path):
 
 
 def test_the_app_answers_about_training(address):
-    for path in ("/training", "/training/about"):
+    for path in ("/training/hover", "/training/targets", "/training/about"):
         with urllib.request.urlopen(address + path) as response:
             assert response.status == 200
 
 
-@pytest.mark.parametrize("path", ["", "x/0", "../0", "a/b/c", "%2e%2e%2f%2e%2e/0", "x/..%2f..%2fsecret"])
+@pytest.mark.parametrize("path", ["", "hover/x/0", "../0", "hover/../0", "a/b/c", "hover/a/b/c", "%2e%2e%2f%2e%2e/x/0", "hover/x/..%2f..%2fsecret"])
 def test_only_flights_of_the_shown_run_are_sent(address, path):
     with pytest.raises(urllib.error.HTTPError) as problem:
         urllib.request.urlopen(f"{address}/training/flights/{path}")
     assert problem.value.code == 404
 
 
-@pytest.mark.parametrize("wish", [{}, [], {"do": "erase"}, {"do": "resume"}, {"do": "start", "plan": {"drones": 5}}, {"do": "start", "plan": 3}])
+@pytest.mark.parametrize("wish", [{}, [], {"do": "erase"}, {"do": "resume"}, {"do": "start", "plan": {"drones": 5}}, {"do": "start", "plan": 3}, {"do": "start", "phase": "../hover"}, {"do": "start", "phase": "targets"}])
 def test_impossible_wishes_are_refused(address, wish):
     request = urllib.request.Request(address + "/training", json.dumps(wish).encode(), {"Content-Type": "application/json"})
     with pytest.raises(urllib.error.HTTPError) as problem:
@@ -139,18 +167,18 @@ def speeds(**changes):
 
 
 def test_auto_set_picks_the_soonest_plan_that_fits_in_memory():
-    assert best_plan(speeds(), 3, 16)["plan"]["drones"] == 4096
-    assert best_plan(speeds(), 3, 0.2)["plan"]["drones"] == 1024
-    assert best_plan(speeds(memory=9), 3, 1) is None
+    assert best_plan(ROUNDS_NEEDED, speeds(), 3, 16)["plan"]["drones"] == 4096
+    assert best_plan(ROUNDS_NEEDED, speeds(), 3, 0.2)["plan"]["drones"] == 1024
+    assert best_plan(ROUNDS_NEEDED, speeds(memory=9), 3, 1) is None
     slow = [{**speed, "round": speed["drones"] / 1000} for speed in speeds()]
-    assert best_plan(slow, 3, 16)["plan"]["drones"] == 256
+    assert best_plan(ROUNDS_NEEDED, slow, 3, 16)["plan"]["drones"] == 256
 
 
 @pytest.mark.parametrize("test_time", [0.01, 3, 500])
 def test_auto_set_always_gives_a_plan_the_app_accepts(test_time):
     for memory in (0.1, 1, 16):
-        plan = best_plan(speeds(), test_time, memory)["plan"]
-        assert {**asdict(planned(plan)), "seed": 0} == {**plan, "seed": 0}
+        plan = best_plan(ROUNDS_NEEDED, speeds(), test_time, memory)["plan"]
+        assert {**asdict(planned(plan)), **plan} == asdict(planned(plan))
         assert plan["rounds"] / plan["every"] >= 4
 
 
@@ -184,6 +212,6 @@ def test_hardware_choices_stay_inside_this_computer():
 
 def test_the_hardware_is_saved_with_the_run(trainer):
     trainer.start({}, {"device": "processor", "memory": 4, "cores": 2})
-    saved = hardware.load(trainer.folder / "hardware.json")
+    saved = hardware.load(trainer.folder() / "hardware.json")
     assert saved == hardware.Hardware("processor", 4, 2)
     assert saved.surroundings["CUDA_VISIBLE_DEVICES"] == ""

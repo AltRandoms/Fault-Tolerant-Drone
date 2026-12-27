@@ -20,9 +20,10 @@ class Hover(Task):
     actions, steps = 4, 1000
     dt, physics_steps = 0.005, 2
     tick = dt * physics_steps
-    remembered, signals, now = 20, 16, 4
+    remembered, signals, now = 20, 16, 7
     seen = remembered * signals + now
-    known = 25
+    known = 28
+    far_sight, near_sight = 5.0, 1.0
     power_range = 0.4
     away, moving, turning = 2.0, 2.0, 3.0
     most_tilt = math.radians(60)
@@ -37,8 +38,9 @@ class Hover(Task):
         winds = [Wind(CALM_DAY, 360 * way, seed=seed * count + index) for index, way in enumerate(ways)]
         self.air = WindField(winds, device, torch.float32)
         super().__init__(count, device, seed)
-        self.goal, self.began = self.fresh_goal(), self.fresh_time()
-        self.state[:, :3] += self.goal
+        spot, self.goal = self.fresh_places()
+        self.began = self.fresh_time()
+        self.state[:, :3] += spot
         self.waiting = torch.full((count, 4), self.hover, device=device)
         self.memory = self.first_memory()
         self.advance = replayed(self.fly, self.state, self.waiting, self.began)
@@ -54,6 +56,10 @@ class Hover(Task):
         goal = torch.zeros(self.count, 3, device=self.device)
         goal[:, 2:] = (low + high) / 2 + self.around((high - low) / 2)
         return goal
+
+    def fresh_places(self):
+        goal = self.fresh_goal()
+        return goal, goal
 
     def fresh(self):
         lean, way, heading = self.around(self.most_tilt), self.around(math.pi), self.around(math.pi)
@@ -96,8 +102,9 @@ class Hover(Task):
 
     def toward_goal(self, place, axes):
         away = self.goal - place
-        far = away.norm(dim=1, keepdim=True)
-        return (axes.mT @ (away / far.clamp(min=5) * 2.5)[:, :, None])[:, :, 0]
+        off = away.norm(dim=1, keepdim=True)
+        views = [away / off.clamp(min=sight) * 2.5 for sight in (self.far_sight, self.near_sight)]
+        return (axes.mT @ torch.stack(views, dim=2)).mT.flatten(1)
 
     def sees(self):
         return torch.cat([self.memory.flatten(1), self.toward_goal(self.place, self.axes), self.place[:, 2:] / 10], dim=1)
@@ -118,10 +125,11 @@ class Hover(Task):
 
     def restart(self, rows):
         super().restart(rows)
-        goal, began = self.fresh_goal(), self.fresh_time()
+        spot, goal = self.fresh_places()
+        began = self.fresh_time()
         self.goal = torch.where(rows[:, None], goal, self.goal)
         self.began = torch.where(rows, began, self.began)
-        self.state[:, :3] += self.goal * rows[:, None]
+        self.state[:, :3] += spot * rows[:, None]
         self.waiting = torch.where(rows[:, None], self.hover, self.waiting)
         kept = self.place, self.axes
         fresh = self.first_memory()
@@ -142,16 +150,17 @@ class Hover(Task):
         height = self.state[:, 2]
         return (height <= 0) | (height > CEILING) | (self.state[:, :2].abs() > ARENA).any(dim=1)
 
+    def placed(self, before, off):
+        return 0.5 / (1 + 4 * off**2) + 0.5 * (1 - off / 10).clamp(min=0)
+
     def move(self, action):
         power = (self.hover + self.power_range * action).clamp(0, 1)
-        speed = self.state[:, 3:6]
+        speed, before = self.state[:, 3:6], self.off()
         self.state = self.advance(self.state, self.waiting, self.began + self.age * self.tick)
         change, self.waiting = power - self.waiting, power
         push = (self.state[:, 3:6] - speed) / self.tick
         push = torch.cat([push[:, :2], push[:, 2:] + GRAVITY], dim=1)
         self.memory = torch.cat([self.memory[:, 1:], self.reading(push)[:, None]], dim=1)
-        off = self.off()
-        near = 0.5 / (1 + 4 * off**2) + 0.5 * (1 - off / 10).clamp(min=0)
         turning = 0.02 * self.state[:, 10:13].square().sum(dim=1).clamp(max=20)
         effort = 0.1 * self.as_command(power).square().mean(dim=1) + 0.1 * (change / self.power_range).square().mean(dim=1)
-        return self.full_reward * (near - turning - effort), self.outside()
+        return self.full_reward * (self.placed(before, self.off()) - turning - effort), self.outside()

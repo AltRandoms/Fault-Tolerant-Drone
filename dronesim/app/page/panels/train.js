@@ -10,11 +10,15 @@ const SAVED_HARDWARE = "drone-hardware";
 const PAUSE_BETWEEN = 500;
 const AGAIN = 450;
 const BUSY = ["starting", "training", "pausing"];
-const PHASES = ["Hover", "Targets", "Failures"];
+const PHASES = {
+  hover: { name: "Hover", learning: "Learning to hover", marks: ["Held"], before: "an untrained policy", goal: ({ close, hold, flights }) => `Stay within ${close} m in ${percent(hold)} of ${flights.toLocaleString("en")} new flights` },
+  targets: { name: "Targets", learning: "Learning to fly to areas", marks: ["Reached", "Held", "Time"], before: "the Hover policy", goal: ({ areas, reach, flights }) => `Reach ${areas} areas in ${percent(reach)} of ${flights.toLocaleString("en")} new flights, and still pass Hover` },
+};
+const LATER = ["Failures"];
 const WORDS = {
   none: ["Not trained yet", "Train"],
   starting: ["Getting ready", "Pause"],
-  training: ["Learning to hover", "Pause"],
+  training: ["Learning", "Pause"],
   pausing: ["Saving", "Pause"],
   paused: ["Paused", "Continue"],
   stopped: ["Training stopped", "Continue"],
@@ -25,9 +29,10 @@ const HELP = {
   Score: "100 is perfect",
   Crashed: "Practice flights that ended in a crash",
   Held: "Test flights that stayed on their spot",
+  Reached: "Test flights that reached every area",
+  Time: "Average time to reach every area",
 };
 const WINDOW = 40;
-const START = ["Score", "Held"];
 
 const spell = (seconds) => (seconds < 90 ? `${Math.max(5, Math.round(seconds / 5) * 5)} seconds` : `${Math.round(seconds / 60)} minutes`);
 const percent = (share) => `${Math.floor(share * 100 + 1e-6)}%`;
@@ -35,6 +40,8 @@ const percent = (share) => `${Math.floor(share * 100 + 1e-6)}%`;
 export function createTrain({ page, primary, over, phases, machine, fields, card, status, watching, newest, graph, feed: bar, lamp }, { viewport, accent, refreshSwitch }) {
   let facts = null;
   let run = { status: "none" };
+  let phase = "hover";
+  let plans = {};
   let plan = null;
   let hardware = null;
   let fitted = null;
@@ -46,7 +53,8 @@ export function createTrain({ page, primary, over, phases, machine, fields, card
   let timer = null;
   let asking = false;
   let problem = "";
-  const outputs = {};
+  let outputs = {};
+  let feed = null;
   const kit = createFields(() => keep());
   const machineKit = createFields(() => keep());
 
@@ -56,14 +64,20 @@ export function createTrain({ page, primary, over, phases, machine, fields, card
   const tests = () => run.tests || [];
   const passed = () => Boolean(tests().at(-1)?.passed);
   const watchedTest = () => tests().find((test) => test.round === watched) || tests().at(-1);
-  const keep = () => { remember(SAVED, plan); remember(SAVED_HARDWARE, hardware); };
+  const about = () => facts.phases[phase];
+  const keep = () => { plans[phase] = plan; remember(SAVED, { phase, plans }); remember(SAVED_HARDWARE, hardware); };
 
-  card.append(...Object.keys(HELP).flatMap((name) => {
-    outputs[name] = make("dd", {});
-    const label = make("dt", { textContent: name });
-    label.dataset.tip = HELP[name];
-    return [label, outputs[name]];
-  }));
+  function buildCard() {
+    outputs = {};
+    card.replaceChildren(...["Round", "Score", "Crashed", ...PHASES[phase].marks].flatMap((name) => {
+      outputs[name] = make("dd", {});
+      const label = make("dt", { textContent: name });
+      label.dataset.tip = HELP[name];
+      return [label, outputs[name]];
+    }));
+    const shown = Object.fromEntries(["Score", "Crashed", ...PHASES[phase].marks].map((name) => [name, channels[name]]));
+    feed = createFeed(bar, `train-${phase}`, shown, ["Score", PHASES[phase].marks[0]], () => draw());
+  }
 
   function changeHardware(changes) {
     hardware = { ...hardware, ...changes };
@@ -87,7 +101,7 @@ export function createTrain({ page, primary, over, phases, machine, fields, card
     };
     const most = deviceOf(hardware.device).memory;
     const fallback = hardware.device === usual.device ? usual.memory : Math.floor(most) / 2;
-    const auto = make("button", { type: "button", id: "auto", onclick: () => ask(measuring() ? { do: "stop_fit" } : { do: "fit", hardware }) });
+    const auto = make("button", { type: "button", id: "auto", onclick: () => ask(measuring() ? { do: "stop_fit" } : { do: "fit", phase, hardware }) });
     auto.dataset.tip = "Test this hardware and pick the fastest settings";
     machine.replaceChildren(
       machineKit.row("Device", picker, { target: picker, help: "A graphics card is usually faster" }),
@@ -115,7 +129,7 @@ export function createTrain({ page, primary, over, phases, machine, fields, card
   }
 
   function buildFields() {
-    const back = (key) => ({ text: String(facts.usual[key].toLocaleString("en")), needed: () => plan[key] !== facts.usual[key], run: () => change({ [key]: facts.usual[key] }) });
+    const back = (key) => ({ text: about().usual[key].toLocaleString("en"), needed: () => plan[key] !== about().usual[key], run: () => change({ [key]: about().usual[key] }) });
     const picker = make("select", { id: "drones", onchange: () => change({ drones: Number(picker.value) }) }, ...facts.drones.map((count) => make("option", { value: count, textContent: count.toLocaleString("en") })));
     kit.watch(() => { picker.value = plan.drones; });
     fields.replaceChildren(
@@ -129,55 +143,86 @@ export function createTrain({ page, primary, over, phases, machine, fields, card
   }
 
   function drawPhases() {
-    const { close, needed, flights } = facts.test;
-    const goal = `Stay within ${close} m in ${needed * 100}% of ${flights.toLocaleString("en")} new flights`;
-    phases.replaceChildren(...PHASES.map((name, index) => {
-      const row = make("div", { className: "item", innerHTML: index ? ICONS.lock : ICONS.train }, make("span", { className: "text", textContent: name }), make("small", { textContent: index ? "" : passed() ? "Passed" : tests().length ? "Not passed" : "" }));
-      row.dataset.tip = index ? "In development" : goal;
-      return make("div", { className: `branch${index ? " later" : ""}` }, row);
-    }));
+    const ready = (key) => run.phases?.[key] || {};
+    const ours = Object.entries(PHASES).map(([key, { name, goal }]) => {
+      const { open, passed: done } = ready(key);
+      const row = make("button", { type: "button", className: "item", innerHTML: open ? ICONS.train : ICONS.lock, onclick: () => choose(key) }, make("span", { className: "text", textContent: name }), make("small", { textContent: run.busy === key ? "Training" : done ? "Passed" : "" }));
+      row.setAttribute("aria-pressed", key === phase);
+      row.setAttribute("aria-disabled", !open);
+      row.dataset.tip = open ? goal(facts.phases[key].test) : "Pass Hover first";
+      return make("div", { className: `branch${open ? "" : " later"}` }, row);
+    });
+    const later = LATER.map((name) => {
+      const row = make("div", { className: "item", innerHTML: ICONS.lock }, make("span", { className: "text", textContent: name }));
+      row.dataset.tip = "In development";
+      return make("div", { className: "branch later" }, row);
+    });
+    const held = phases.contains(document.activeElement);
+    phases.replaceChildren(...ours, ...later);
+    if (held) phases.querySelector('[aria-pressed="true"]').focus();
+  }
+
+  function choose(next) {
+    if (next === phase || !run.phases?.[next]?.open) return;
+    phase = next;
+    plan = plans[phase];
+    run = { status: "none", phases: run.phases, busy: run.busy, ...(run.fit ? { fit: run.fit } : {}) };
+    [watched, fitted, problem] = [null, null, ""];
+    keep();
+    buildCard();
+    drawPhases();
+    kit.refresh();
+    words();
+    draw();
+    ask();
   }
 
   function words() {
     if (!facts) return;
-    const [now, action] = WORDS[run.status];
+    const [said, action] = WORDS[run.status];
+    const now = run.status === "training" ? PHASES[phase].learning : said;
+    const elsewhere = Boolean(run.busy) && run.busy !== phase;
     const rounds = run.score?.length || 0;
     const test = tests().at(-1);
     primary.querySelector("span").textContent = action;
     primary.querySelector("svg").outerHTML = ICONS[busy() ? "pause" : "play"];
-    primary.disabled = measuring() || run.status === "pausing" || run.status === "starting" || asking;
-    over.disabled = measuring() || busy() || run.status === "none" || asking;
+    primary.disabled = measuring() || run.status === "pausing" || run.status === "starting" || asking || elsewhere;
+    if (elsewhere) primary.dataset.tip = `${PHASES[run.busy].name} is training`;
+    else delete primary.dataset.tip;
+    over.disabled = measuring() || busy() || run.status === "none" || asking || elsewhere;
     status.textContent = status.dataset.tip = problem || (run.status === "stopped" ? run.problem : now);
     lamp.className = `lamp ${problem || run.status === "stopped" ? "crashed" : run.status === "training" ? "flying" : run.status === "finished" && passed() ? "landed" : ""}`;
     const chosen = watchedTest();
-    watching.textContent = !chosen ? "" : chosen.round ? `Showing round ${chosen.round}` : "Showing the untrained policy";
+    watching.textContent = !chosen ? "" : chosen.round ? `Showing round ${chosen.round}` : `Showing ${PHASES[phase].before}`;
     newest.hidden = watched === null;
     const [last, crash] = [run.score?.at(-1), run.crashed?.filter((share) => share !== null).at(-1)];
     outputs.Round.textContent = run.plan ? `${rounds} / ${run.plan.rounds}` : "–";
     outputs.Score.textContent = last === undefined ? "–" : Math.max(0, last).toFixed(0);
     outputs.Crashed.textContent = crash === undefined ? "–" : percent(crash);
     outputs.Held.textContent = test ? percent(test.held) : "–";
+    if (outputs.Reached) outputs.Reached.textContent = test ? percent(test.reached) : "–";
+    if (outputs.Time) outputs.Time.textContent = test?.seconds ? `${test.seconds.toFixed(1)} s` : "–";
     [...fields.querySelectorAll(".row"), ...machine.querySelectorAll(".row")].forEach((row) => { row.inert = busy() || measuring(); });
     const auto = machine.querySelector("#auto");
     auto.textContent = measuring() ? "Cancel" : "Auto set";
-    auto.disabled = busy() || asking;
+    auto.disabled = Boolean(run.busy) || busy() || asking;
     machine.querySelector("#fit-note").textContent = fitWords();
     graph.setAttribute("aria-valuemax", tests().length ? tests().length - 1 : 0);
     graph.setAttribute("aria-valuenow", chosen ? tests().indexOf(chosen) : 0);
-    graph.setAttribute("aria-valuetext", chosen ? `Round ${chosen.round}, score ${Math.max(0, chosen.score).toFixed(0)}, ${percent(chosen.held)} held their spot` : "No tests yet");
-    refreshSwitch(busy());
+    graph.setAttribute("aria-valuetext", chosen ? `Round ${chosen.round}, score ${Math.max(0, chosen.score).toFixed(0)}, ${percent(chosen.reached ?? chosen.held)} ${chosen.reached === null ? "held their spot" : "reached every area"}` : "No tests yet");
+    refreshSwitch(Boolean(run.busy));
   }
 
   function accept(answer) {
     if (measuring() && answer.fit?.status === "done") {
-      change(answer.fit.plan);
-      fitted = answer.fit;
+      if (answer.fit.phase === phase) { change(answer.fit.plan); fitted = answer.fit; }
+      else { plans[answer.fit.phase] = { ...plans[answer.fit.phase], ...answer.fit.plan }; keep(); }
     }
-    const before = JSON.stringify([run.status, tests().length, run.run]);
+    const before = JSON.stringify([run.status, tests().length, run.run, run.phases, run.busy]);
     if (answer.run !== run.run) watched = null;
     if (busy() || !answer.plan || BUSY.includes(answer.status)) plan = { ...plan, ...(BUSY.includes(answer.status) ? answer.plan : {}) };
     run = answer;
-    if (JSON.stringify([run.status, tests().length, run.run]) !== before) drawPhases();
+    if (JSON.stringify([run.status, tests().length, run.run, run.phases, run.busy]) !== before) drawPhases();
     kit.refresh();
     words();
     draw();
@@ -187,15 +232,15 @@ export function createTrain({ page, primary, over, phases, machine, fields, card
   async function load() {
     if (!opened) return;
     const test = watchedTest();
-    const key = test ? `${run.run}/${test.round}` : "";
+    const key = test ? `${phase}/${run.run}/${test.round}` : phase;
     if (key === shown) return;
     shown = key;
     if (!test) { swap(null); return; }
     try {
-      const response = await fetch(`/training/flights/${encodeURIComponent(run.run)}/${test.round}`);
+      const response = await fetch(`/training/flights/${phase}/${encodeURIComponent(run.run)}/${test.round}`);
       if (!response.ok) throw new Error("Missing");
       const numbers = await response.arrayBuffer();
-      if (shown === key) swap(createReplay(numbers, facts.replay));
+      if (shown === key) swap(createReplay(numbers, about().replay));
     } catch {
       if (shown === key) shown = "";
     }
@@ -214,18 +259,21 @@ export function createTrain({ page, primary, over, phases, machine, fields, card
   }
 
   async function ask(request) {
+    const asked = phase;
     asking = Boolean(request);
     if (request) words();
     clearTimeout(timer);
     try {
-      const response = await fetch("/training", request ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(request) } : {});
+      const response = await fetch(request ? "/training" : `/training/${asked}`, request ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phase: asked, ...request }) } : {});
       const answer = await response.json();
+      if (asked !== phase) return;
       asking = false;
       problem = response.ok ? "" : answer.error;
       if (response.ok) accept(answer);
       else words();
-      if (busy() || measuring() || !response.ok) timer = setTimeout(ask, page.classList.contains("on") ? 1000 : 3000);
+      if (run.busy || busy() || measuring() || !response.ok) timer = setTimeout(ask, page.classList.contains("on") ? 1000 : 3000);
     } catch {
+      if (asked !== phase) return;
       asking = false;
       problem = "The app has stopped. Start app.py again and this page will reconnect by itself.";
       words();
@@ -251,21 +299,28 @@ export function createTrain({ page, primary, over, phases, machine, fields, card
     Score: { unit: "", digits: 0, low: 0, high: 100, tip: HELP.Score },
     Crashed: { unit: "%", digits: 0, low: 0, high: 100, tip: HELP.Crashed },
     Held: { unit: "%", digits: 0, low: 0, high: 100, tip: HELP.Held },
+    Reached: { unit: "%", digits: 0, low: 0, high: 100, tip: HELP.Reached },
+    Time: { unit: "s", digits: 1, low: 0, high: 20, tip: HELP.Time },
   };
   const floor = (value) => Math.max(0, Math.min(100, value));
+  const tested = (key, scale, color) => {
+    const real = tests().filter((test) => typeof test[key] === "number");
+    return [{ xs: real.map((test) => test.round), ys: real.map((test) => test[key] * scale), color: tone(color), dots: true }];
+  };
   const series = {
     Score: () => [{ xs: (run.score || []).map((_, index) => index + 1), ys: (run.score || []).map(floor), color: tone("blue") }],
     Crashed: () => {
       const real = (run.crashed || []).flatMap((share, index) => (share === null ? [] : [[index + 1, share * 100]]));
       return [{ xs: real.map(([round]) => round), ys: real.map(([, share]) => share), color: tone("red") }];
     },
-    Held: () => [{ xs: tests().map((test) => test.round), ys: tests().map((test) => test.held * 100), color: tone("green"), dots: true }],
+    Held: () => tested("held", 100, "green"),
+    Reached: () => tested("reached", 100, "trace-tilt"),
+    Time: () => tested("seconds", 1, "trace-spin"),
   };
   const chart = createGraph(graph, (round) => { const near = nearest(round); if (near) look(near.round); });
-  const feed = createFeed(bar, "train", channels, START, () => draw());
 
   function draw() {
-    if (!plan || !page.classList.contains("on")) return;
+    if (!plan || !feed || !page.classList.contains("on")) return;
     const { rounds } = run.plan || plan;
     const done = run.score?.length || 0;
     const span = Math.min(WINDOW, rounds);
@@ -305,7 +360,10 @@ export function createTrain({ page, primary, over, phases, machine, fields, card
       facts = await (await fetch("/training/about")).json();
       const saved = recall(SAVED);
       const fits = (key, value) => (key === "drones" ? facts.drones.includes(value) : facts.limits.some((limit) => limit.key === key && value >= limit.low && value <= limit.high));
-      plan = Object.fromEntries(Object.entries(facts.usual).map(([key, usual]) => [key, fits(key, saved[key]) ? saved[key] : usual]));
+      phase = Object.hasOwn(PHASES, saved.phase) ? saved.phase : "hover";
+      plans = Object.fromEntries(Object.keys(PHASES).map((name) => [name, Object.fromEntries(Object.entries(facts.phases[name].usual).map(([key, usual]) => [key, fits(key, saved.plans?.[name]?.[key]) ? saved.plans[name][key] : usual]))]));
+      plan = plans[phase];
+      buildCard();
       const { usual, devices, cores, least } = facts.hardware;
       const before = recall(SAVED_HARDWARE);
       const known = devices.find((item) => item.device === before.device);
@@ -320,7 +378,7 @@ export function createTrain({ page, primary, over, phases, machine, fields, card
     },
     enter() { opened = true; if (facts) { restart(); load(); ask(); draw(); } },
     draw,
-    flip: feed.flip,
+    flip: () => feed?.flip(),
     moving: () => Boolean(replay),
     poses(now) {
       if (!replay) return idle(accent(), 0, 0, true).parked();

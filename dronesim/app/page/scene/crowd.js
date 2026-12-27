@@ -6,7 +6,8 @@ const SIZE = 6;
 const ACROSS = 6;
 const APART = 6;
 const CENTER = 14;
-const NUMBERS = 11;
+const FLYING = 9;
+const GOAL = 11;
 const HOVER_POWER = 0.45;
 const TURNING = 24;
 
@@ -51,14 +52,15 @@ export function idle(accent, size, seconds, still) {
 
 export function createReplay(buffer, about) {
   const numbers = new Int16Array(buffer);
-  const { drones, places, shares, frame: gap, seconds } = about;
+  const { drones, places, shares, numbers: wide, frame: gap, seconds } = about;
+  const routes = wide > GOAL;
   const ended = [...numbers.subarray(0, drones)];
   const spins = each((index) => [0, 1, 2, 3].map((motor) => index + motor));
   let before = 0;
 
   function row(frame, index) {
-    const start = drones + (frame * drones + index) * NUMBERS;
-    return numbers.subarray(start, start + NUMBERS);
+    const start = drones + (frame * drones + index) * wide;
+    return numbers.subarray(start, start + wide);
   }
 
   return {
@@ -75,15 +77,17 @@ export function createReplay(buffer, about) {
         const to = share > 0 ? row(low + 1, index) : from;
         const way = from[3] * to[3] + from[4] * to[4] + from[5] * to[5] + from[6] * to[6] < 0 ? -1 : 1;
         const mixed = Array.from(from, (value, at) => value + ((at > 2 && at < 7 ? way : 1) * to[at] - value) * share);
-        const [x, y] = place(index);
+        const [x, y] = routes ? [0, 0] : place(index);
         const height = mixed[2] / places;
         const over = exact >= last;
         const down = over && height < 1;
-        const power = mixed.slice(7).map((value) => Math.max(0, value / shares));
+        const power = mixed.slice(7, GOAL).map((value) => Math.max(0, value / shares));
         spins[index] = spins[index].map((angle, motor) => angle + passed * TURNING * Math.sqrt(power[motor]));
+        const goal = routes && !over && index < FLYING ? Array.from(from.subarray(GOAL), (value) => value / places) : null;
+        const unseen = (over && !down) || (routes && index >= FLYING);
         return {
-          spot: [x + mixed[0] / places, y + mixed[1] / places, Math.max(-FEET * SIZE, height)],
-          axes: axesOf(mixed.slice(3, 7)), size: over && !down ? 0 : SIZE, accent, drone: drone(spins[index], power, down),
+          goal, spot: [x + mixed[0] / places, y + mixed[1] / places, Math.max(-FEET * SIZE, height)],
+          axes: axesOf(mixed.slice(3, 7)), size: unseen ? 0 : SIZE, accent, drone: drone(spins[index], power, down),
         };
       });
     },

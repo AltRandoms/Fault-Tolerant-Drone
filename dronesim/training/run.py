@@ -8,11 +8,11 @@ from pathlib import Path
 import torch
 
 from dronesim.training.hardware import load
-from dronesim.training.hover import Hover
-from dronesim.training.hover_exam import HoverExam
+from dronesim.training.phases import PHASES
 from dronesim.training.ppo import PPO, Settings
 
 
+START = "start.pt"
 SETTINGS = {"patience": 0.995, "width": 128}
 
 
@@ -22,6 +22,7 @@ class Plan:
     rounds: int = 200
     every: int = 20
     seed: int = 0
+    phase: str = "hover"
 
 
 def read_plan(folder):
@@ -47,14 +48,15 @@ class Run:
         self.folder = folder
         self.plan = read_plan(folder)
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-        settings = Settings(drones=self.plan.drones, rounds=self.plan.rounds, **SETTINGS)
+        phase = PHASES[self.plan.phase]
+        settings = Settings(drones=self.plan.drones, rounds=self.plan.rounds, **SETTINGS, **phase.settings)
         self.done, saved = 0, None
         if (folder / "latest.pt").exists():
             saved = torch.load(folder / "latest.pt", map_location=self.device, weights_only=True)
             self.done = saved["done"]
         self.log_only(lambda line: line["round"] <= self.done)
         seed = self.plan.seed + 10_000 * self.done
-        self.task = Hover(self.plan.drones, self.device, seed)
+        self.task = phase.task(self.plan.drones, self.device, seed)
         self.learner = PPO(self.task, settings, seed)
         self.parts = {
             "policy": self.learner.policy, "coach": self.learner.coach,
@@ -63,7 +65,9 @@ class Run:
         for name, part in self.parts.items():
             if saved:
                 part.load_state_dict(saved[name])
-        self.exam = HoverExam(self.device)
+        if phase.after and not saved:
+            self.learner.policy.load_state_dict(torch.load(folder / START, map_location=self.device, weights_only=True))
+        self.exam = phase.exam(self.device)
 
     def log_only(self, wanted):
         lines = [json.dumps(line) for line in read_log(self.folder) if wanted(line)]

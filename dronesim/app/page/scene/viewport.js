@@ -11,6 +11,8 @@ const AXES = ["axis-x", "axis-y", "axis-z"];
 const AXIS_COLORS = AXES.map(rgb);
 const AREA = rgb("amber");
 const REACHED = rgb("green");
+const AIMED = [...AREA, 0.9];
+const FAINT_AIM = [...AREA, 0.22];
 const LAND = rgb("tone-ground");
 const TOUCH = matchMedia("(pointer: coarse)").matches;
 const DIRECTED = ["Ridge", "Cliff"];
@@ -790,6 +792,13 @@ export function createViewport(canvas, labels, actions) {
       model.parts({ ...drone, axes }, spot, size).forEach(({ mesh, model: pose, burnt }) => renderer.draw(mesh, pose, { burnt }));
     });
     const strokes = alive.map(({ spot }) => [[spot[0], spot[1], ground(spot[0], spot[1])], spot, [1, 1, 1, 0.16], 1]);
+    alive.forEach(({ goal: aimed, spot }) => {
+      if (!aimed) return;
+      const [side, forward, height] = aimed;
+      const edge = Array.from({ length: 33 }, (_, step) => [side + Math.cos((step * Math.PI) / 16), forward + Math.sin((step * Math.PI) / 16), height]);
+      edge.slice(1).forEach((point, step) => strokes.push([edge[step], point, AIMED, 1.6]));
+      strokes.push([[side, forward, 0], aimed, FAINT_AIM, 1], [spot, aimed, FAINT_AIM, 1]);
+    });
     fade = !trip?.moves ? 1 : where === "sandbox" ? limit(share * 2 - 1, 0, 1) : trip.left === "sandbox" ? limit(1 - share * 3, 0, 1) : 0;
     const extras = [];
     if (trip?.moves && scene && fade > 0 && (where === "sandbox" || trip.left === "sandbox")) { drawPath(extras); drawAreas(extras); }

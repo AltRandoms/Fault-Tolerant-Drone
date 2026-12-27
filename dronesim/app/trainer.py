@@ -9,14 +9,16 @@ from pathlib import Path
 
 from dronesim.app.settings import Slider
 from dronesim.training import hardware
-from dronesim.training.fit import ROUNDS_NEEDED, best_plan
-from dronesim.training.hover_exam import CLOSE_ENOUGH, EXAMS, NEEDED, SETTLING, describe_replay
-from dronesim.training.run import Plan, read_log, read_plan
+from dronesim.training.exams import describe_replay
+from dronesim.training.fit import best_plan
+from dronesim.training.phases import PHASES
+from dronesim.training.run import START, Plan, read_log, read_plan
 
 CODE = Path(__file__).parents[2]
 RUNS = CODE / "runs"
 USUAL = Plan()
-DRONES = tuple(ROUNDS_NEEDED)
+DRONES = tuple(PHASES[USUAL.phase].rounds_needed)
+MARKS = ("round", "score", "crashed", "passed", "held", "reached", "seconds")
 LIMITS = (
     Slider("rounds", "Rounds", 20, 1000, 10, USUAL.rounds),
     Slider("every", "Test every", 10, 100, 10, USUAL.every, "rounds"),
@@ -26,34 +28,59 @@ LIMITS = (
 
 def last_words(folder):
     words = (folder / "problems.txt").read_text(errors="replace").strip().splitlines()
-    problem = words[-1] if words else "It ended without saying why"
-    if "OutOfMemoryError" in problem:
+    said = "\n".join(words[-12:])
+    if "OutOfMemoryError" in said:
         return "It ran out of memory. Raise the memory limit or choose fewer drones"
-    return problem
+    if "CUDA error" in said:
+        return "The graphics card had a fault. Continue goes on from the last test"
+    return words[-1] if words else "It ended without saying why"
 
 
-def planned(values):
+def known_phase(name):
+    if name not in PHASES:
+        raise ValueError("That phase doesn't exist yet")
+    return name
+
+
+def planned(values, phase=USUAL.phase):
     drones = int(values.get("drones", USUAL.drones))
     if drones not in DRONES:
         raise ValueError("That number of drones can't be chosen")
-    return Plan(drones, **{item.key: round(item.clean(values.get(item.key, item.default))) for item in LIMITS})
+    usual = {"rounds": PHASES[phase].rounds, "every": PHASES[phase].every}
+    chosen = {item.key: round(item.clean(values.get(item.key, usual.get(item.key, item.default)))) for item in LIMITS}
+    return Plan(drones, phase=phase, **chosen)
 
 
 class Trainer:
     def __init__(self, runs=RUNS):
-        self.runs = Path(runs) / "hover"
+        self.runs = Path(runs)
         self.lock = threading.Lock()
         self.worker = None
+        self.practicing = None
         self.told_to_stop = False
         self.lines_before = 0
         self.gauge = None
         self.fitted = None
         self.gauge_folder = Path(runs) / "speed"
-        self.remembered = (None, None)
+        self.remembered = {}
 
-    @property
-    def folder(self):
-        return max((path.parent for path in self.runs.glob("*/plan.json")), default=None)
+    def folders(self, phase):
+        return sorted((path.parent for path in (self.runs / phase).glob("*/plan.json")), reverse=True)
+
+    def folder(self, phase=USUAL.phase):
+        return next(iter(self.folders(phase)), None)
+
+    def passed_policy(self, phase):
+        for folder in self.folders(phase):
+            passed = [test["round"] for test in self.progress(folder)[2]["tests"] if test["passed"]]
+            for number in reversed(passed):
+                if (folder / f"round-{number:04d}.pt").exists():
+                    return folder / f"round-{number:04d}.pt"
+        return None
+
+    def unlocked(self, phase):
+        after = PHASES[phase].after
+        return after is None or self.passed_policy(after) is not None
 
     @property
     def working(self):
@@ -81,15 +108,17 @@ class Trainer:
     def launch(self, folder, machine):
         self.told_to_stop = False
         self.lines_before = len(read_log(folder))
+        self.practicing = folder.parent.name
         self.worker = self.open_worker("run", folder, machine)
 
-    def fit(self, values):
+    def fit(self, values, phase=USUAL.phase):
         machine = hardware.chosen(values)
         with self.lock:
             self.check_free()
             shutil.rmtree(self.gauge_folder, ignore_errors=True)
             self.gauge_folder.mkdir(parents=True)
-            self.fitted = machine
+            (self.gauge_folder / "plan.json").write_text(json.dumps({"phase": phase}))
+            self.fitted = machine, phase
             self.gauge = self.open_worker("fit", self.gauge_folder, machine)
 
     def stop_fit(self):
@@ -100,9 +129,9 @@ class Trainer:
             self.fitted = None
 
     def fit_now(self):
-        machine = self.fitted
-        if not machine:
+        if not self.fitted:
             return {}
+        machine, phase = self.fitted
         try:
             text = (self.gauge_folder / "speed.jsonl").read_text()
         except FileNotFoundError:
@@ -110,30 +139,37 @@ class Trainer:
         lines = [json.loads(line) for line in text.splitlines() if line.endswith("}")]
         speeds = [line for line in lines if "drones" in line]
         if lines and lines[-1].get("done"):
-            best = best_plan(speeds, lines[0]["test"], machine.memory)
+            best = best_plan(PHASES[phase].rounds_needed, speeds, lines[0]["test"], machine.memory)
             if best:
-                return {"fit": {"status": "done", "device": machine.device, **best}}
+                return {"fit": {"status": "done", "phase": phase, "device": machine.device, **best}}
             return {"fit": {"status": "failed", "problem": "This needs more memory. Raise the memory limit and try again."}}
         if self.measuring:
-            return {"fit": {"status": "measuring", "done": len(lines), "of": len(DRONES) + 1}}
+            return {"fit": {"status": "measuring", "done": len(lines), "of": len(PHASES[phase].rounds_needed) + 1}}
         return {"fit": {"status": "failed", "problem": last_words(self.gauge_folder)}}
 
-    def start(self, values, machine=None):
-        plan, machine = planned(values), hardware.chosen(machine or {})
+    def start(self, values, machine=None, phase=USUAL.phase):
+        plan, machine = planned(values, phase), hardware.chosen(machine or {})
         with self.lock:
             self.check_free()
-            folder = self.runs / datetime.now().strftime("%Y-%m-%d %H-%M-%S-%f")
+            after = PHASES[phase].after
+            begun = after and self.passed_policy(after)
+            if after and not begun:
+                raise ValueError(f"Pass {after.capitalize()} first")
+            folder = self.runs / phase / datetime.now().strftime("%Y-%m-%d %H-%M-%S-%f")
             folder.mkdir(parents=True)
+            if begun:
+                shutil.copyfile(begun, folder / START)
             (folder / "plan.json").write_text(json.dumps(asdict(plan)))
             self.launch(folder, machine)
 
-    def resume(self, machine=None):
+    def resume(self, machine=None, phase=USUAL.phase):
         machine = hardware.chosen(machine or {})
         with self.lock:
             self.check_free()
-            if not self.folder:
+            folder = self.folder(phase)
+            if not folder:
                 raise ValueError("There is no paused training to go on with")
-            self.launch(self.folder, machine)
+            self.launch(folder, machine)
 
     def pause(self):
         with self.lock:
@@ -148,41 +184,42 @@ class Trainer:
             self.worker.wait()
 
     def ask(self, request):
-        wish = request["do"]
+        wish, phase = request["do"], known_phase(request.get("phase", USUAL.phase))
         if wish == "start":
-            self.start(request.get("plan", {}), request.get("hardware"))
+            self.start(request.get("plan", {}), request.get("hardware"), phase)
         elif wish == "resume":
-            self.resume(request.get("hardware"))
+            self.resume(request.get("hardware"), phase)
         elif wish == "pause":
             self.pause()
         elif wish == "fit":
-            self.fit(request.get("hardware") or {})
+            self.fit(request.get("hardware") or {}, phase)
         elif wish == "stop_fit":
             self.stop_fit()
         else:
             raise ValueError("Unknown request")
-        return self.now()
+        return self.now(phase)
 
     def status(self, folder, plan, log):
-        if self.working:
+        ours = self.practicing == folder.parent.name
+        if ours and self.working:
             if self.told_to_stop:
                 return "pausing"
             return "training" if len(log) > self.lines_before else "starting"
-        if self.worker and self.worker.returncode:
+        if ours and self.worker and self.worker.returncode:
             return "stopped"
         return "finished" if any(line["round"] >= plan.rounds and line["kind"] == "test" for line in log) else "paused"
 
     def progress(self, folder):
         try:
             facts = (folder / "log.jsonl").stat()
-            key = (folder, facts.st_mtime_ns, facts.st_size)
+            key = (facts.st_mtime_ns, facts.st_size)
         except FileNotFoundError:
-            key = (folder, 0, 0)
-        remembered, known = self.remembered
+            key = (0, 0)
+        remembered, known = self.remembered.get(folder, (None, None))
         if remembered != key:
             log = read_log(folder)
             known = read_plan(folder), log, self.history(log)
-            self.remembered = key, known
+            self.remembered[folder] = key, known
         return known
 
     @staticmethod
@@ -192,22 +229,24 @@ class Trainer:
         return {
             "score": [round(line["score"], 1) for line in rounds],
             "crashed": [line["crashed"] for line in rounds],
-            "tests": [{key: line[key] for key in ("round", "score", "held", "crashed", "passed")} for line in tests],
+            "tests": [{key: line.get(key) for key in MARKS} for line in tests],
         }
 
-    def now(self):
-        folder = self.folder
+    def now(self, phase=USUAL.phase):
+        folder = self.folder(known_phase(phase))
+        phases = {name: {"open": self.unlocked(name), "passed": self.passed_policy(name) is not None} for name in PHASES}
+        shared = {"phase": phase, "phases": phases, "busy": self.practicing if self.working else None, **self.fit_now()}
         if not folder:
-            return {"status": "none", **self.fit_now()}
+            return {"status": "none", **shared}
         plan, log, history = self.progress(folder)
         status = self.status(folder, plan, log)
-        answer = {"status": status, "run": folder.name, "plan": asdict(plan), **self.fit_now()}
+        answer = {"status": status, "run": folder.name, "plan": asdict(plan), **shared}
         if status == "stopped":
             answer["problem"] = last_words(folder)
         return {**answer, **history}
 
-    def flights(self, run, number):
-        folder = self.folder
+    def flights(self, phase, run, number):
+        folder = self.folder(known_phase(phase))
         if not folder or folder.name != run:
             raise FileNotFoundError(run)
         return (folder / f"round-{int(number):04d}.flights").read_bytes()
@@ -216,9 +255,12 @@ class Trainer:
         return {
             "limits": [item.describe() for item in LIMITS],
             "drones": DRONES,
-            "usual": asdict(USUAL),
-            "replay": describe_replay(),
-            "test": {"flights": EXAMS, "settling": SETTLING, "close": CLOSE_ENOUGH, "needed": NEEDED},
+            "phases": {
+                name: {
+                    "usual": {**asdict(USUAL), "rounds": phase.rounds, "every": phase.every, "phase": name},
+                    "replay": describe_replay(phase.exam, phase.task), "test": phase.test,
+                }
+                for name, phase in PHASES.items()
+            },
             "hardware": {**hardware.found(), "usual": asdict(hardware.usual()), "least": hardware.LEAST_MEMORY},
-            "practice": 24 * 0.01 / 3600,
         }

@@ -10,12 +10,10 @@ from pathlib import Path
 import torch
 
 from dronesim.training.hardware import GIGABYTE, load
-from dronesim.training.hover import Hover
-from dronesim.training.hover_exam import HoverExam
+from dronesim.training.phases import PHASES
 from dronesim.training.ppo import PPO, Settings
-from dronesim.training.run import SETTINGS
+from dronesim.training.run import SETTINGS, read_plan
 
-ROUNDS_NEEDED = {256: 300, 1024: 150, 4096: 150, 16384: 150}
 MEASURED = 3
 TICKS_TRIED = 50
 TESTING_SHARE = 1 / 3
@@ -52,8 +50,8 @@ def clocked(work, times, device):
     return (time.perf_counter() - started) / times
 
 
-def measure(drones, device):
-    learner = PPO(Hover(drones, device, 0), Settings(drones=drones, **SETTINGS))
+def measure(phase, drones, device):
+    learner = PPO(phase.task(drones, device, 0), Settings(drones=drones, **SETTINGS, **phase.settings))
 
     def one_round():
         learner.improve(learner.practice()[0])
@@ -62,12 +60,14 @@ def measure(drones, device):
     return clocked(one_round, MEASURED, device)
 
 
-def measure_test(device):
-    exam = HoverExam(device)
-    exam.task.steps = TICKS_TRIED
+def measure_test(phase, device):
+    exam = phase.exam(device)
+    longer = sum(task.steps for task in exam.tasks) / (len(exam.tasks) * TICKS_TRIED)
+    for task in exam.tasks:
+        task.steps = TICKS_TRIED
     policy = lambda seen: torch.zeros(len(seen), 4, device=device)
     exam.fly(policy)
-    return clocked(lambda: exam.fly(policy), 1, device) * Hover.steps / TICKS_TRIED
+    return clocked(lambda: exam.fly(policy), 1, device) * longer
 
 
 def rounds_between_tests(rounds, round_time, test_time):
@@ -75,10 +75,10 @@ def rounds_between_tests(rounds, round_time, test_time):
     return max(10, min(wanted, rounds // FEWEST_TESTS // 10 * 10))
 
 
-def best_plan(speeds, test_time, memory):
+def best_plan(rounds_needed, speeds, test_time, memory):
     options = []
     for speed in speeds:
-        rounds = ROUNDS_NEEDED[speed["drones"]]
+        rounds = rounds_needed[speed["drones"]]
         every = rounds_between_tests(rounds, speed["round"], test_time)
         tests = 1 + math.ceil(rounds / every)
         if speed["memory"] <= memory:
@@ -93,15 +93,16 @@ def main():
     threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
     hardware = load(folder / "hardware.json")
     device = hardware.use()
+    phase = PHASES[read_plan(folder).phase]
 
     def tell(**line):
         with open(folder / "speed.jsonl", "a") as file:
             file.write(json.dumps(line) + "\n")
 
-    tell(test=measure_test(device))
-    for drones in ROUNDS_NEEDED:
+    tell(test=measure_test(phase, device))
+    for drones in phase.rounds_needed:
         try:
-            speed = measure(drones, device)
+            speed = measure(phase, drones, device)
         except torch.OutOfMemoryError:
             break
         tell(drones=drones, round=speed, memory=memory_used(device))

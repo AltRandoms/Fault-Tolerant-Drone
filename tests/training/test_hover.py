@@ -1,5 +1,6 @@
 import json
 import threading
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -11,7 +12,8 @@ from dronesim.engine.wind import Wind
 from dronesim.spotter.flights import TYPICAL
 from dronesim.training import run as running
 from dronesim.training.hover import CALM_DAY, Hover
-from dronesim.training.hover_exam import EVERY, EXAM_SEED, EXAMS, SHOWN, HoverExam
+from dronesim.training.exams import EVERY, EXAM_SEED, EXAMS, SHOWN, HoverExam
+from dronesim.training.phases import PHASES
 
 
 def straight(task):
@@ -48,6 +50,14 @@ def test_the_policy_cannot_see_the_motors_or_the_wind():
     task.began += 100
     assert torch.equal(task.sees(), seen)
     assert not torch.equal(task.knows(), known)
+
+
+def test_the_policy_sees_far_and_near_goals_clearly():
+    task = Hover(1, "cpu", 0)
+    axes = torch.eye(3)[None]
+    views = [task.toward_goal(task.goal - torch.tensor([[away, 0, 0]]), axes)[0] for away in (0.2, 0.4, 3.0, 4.0)]
+    slight, more, far, farther = [(view[0].item(), view[3].item()) for view in views]
+    assert more[1] - slight[1] > 4 * (more[0] - slight[0]) and farther[0] > far[0] and farther[1] == far[1]
 
 
 def test_a_command_takes_one_tick_to_arrive():
@@ -88,7 +98,8 @@ def test_being_on_the_spot_is_worth_more_and_the_ground_ends_the_flight():
 @pytest.fixture
 def short(monkeypatch):
     monkeypatch.setattr(Hover, "steps", 40)
-    monkeypatch.setattr(running, "HoverExam", lambda device: HoverExam(device, 20))
+    small = replace(PHASES["hover"], exam=lambda device: HoverExam(device, 20))
+    monkeypatch.setitem(PHASES, "hover", small)
 
 
 def test_every_exam_is_the_same_and_can_be_replayed(short):

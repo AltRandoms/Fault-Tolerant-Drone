@@ -339,7 +339,7 @@ details[open]::details-content { opacity: 1; }
 #phases { padding: 3px 0; background: color-mix(in srgb, var(--field) 55%, var(--panel)); border: solid var(--line); border-width: 1px 0; }
 #phases .branch { height: 34px; }
 #phases .branch::before { width: 6px; }
-#phases .item { cursor: default; }
+#phases .later .item { cursor: default; }
 #phases .item svg { color: var(--blue-light); }
 #phases .later .item, #phases .later svg { color: var(--quiet); }
 #lesson .row { grid-template-columns: calc(98px * var(--grow)) minmax(0, 1fr) var(--mini); column-gap: 6px; }

@@ -16,6 +16,7 @@ import torch
 
 from dronesim.app import sandbox, settings
 from dronesim.app.trainer import RUNS, Trainer
+from dronesim.training.phases import PHASES
 
 PORT = 8420
 LONGEST_REQUEST = 1_000_000
@@ -107,10 +108,10 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, SETTINGS)
         elif self.path == "/version":
             self.reply(200, json.dumps({"version": VERSION, "busy": trainer.working or trainer.measuring}).encode())
-        elif self.path == "/training":
-            self.reply(200, json.dumps(trainer.now()).encode())
         elif self.path == "/training/about":
             self.reply(200, json.dumps(trainer.describe()).encode())
+        elif self.path.removeprefix("/training/") in PHASES:
+            self.reply(200, json.dumps(trainer.now(self.path.removeprefix("/training/"))).encode())
         elif self.path.startswith("/training/flights/"):
             self.send_flights(unquote(self.path).split("/")[3:])
         elif self.path in PAGES:
@@ -124,8 +125,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_flights(self, names):
         try:
-            run, number = names
-            body = self.server.trainer.flights(run, number)
+            phase, run, number = names
+            body = self.server.trainer.flights(phase, run, number)
             self.reply(200, body, "application/octet-stream", Cache_Control="private, max-age=604800, immutable")
         except (OSError, ValueError):
             self.reply(404, b'{"error": "Not found"}')
