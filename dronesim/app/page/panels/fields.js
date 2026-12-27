@@ -14,6 +14,23 @@ function tidy(value, step) {
 
 let nextId = 0;
 
+export const GONE = "The app has stopped. Start app.py again and this page will reconnect by itself.";
+
+export function stepThrough(select, way) {
+  select.selectedIndex = Math.max(0, Math.min(select.options.length - 1, select.selectedIndex + way));
+}
+
+export function groupButtons(groups, press) {
+  return Object.entries(groups).map(([group, { name, icon, tone }]) => {
+    const button = make("button", { className: "icon", type: "button", innerHTML: ICONS[icon], onclick: () => press(group) });
+    button.dataset.group = group;
+    button.dataset.tip = name;
+    button.setAttribute("aria-label", name);
+    button.style.setProperty("--tone", tone);
+    return button;
+  });
+}
+
 export function createFields(settle) {
   let refreshers = [];
   const watch = (update) => refreshers.push(update);

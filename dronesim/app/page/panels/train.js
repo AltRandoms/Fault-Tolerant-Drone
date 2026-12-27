@@ -1,4 +1,4 @@
-import { createFields, make } from "/panels/fields.js";
+import { createFields, groupButtons, make, stepThrough } from "/panels/fields.js";
 import { ICONS } from "/panels/icons.js";
 import { calm, recall, remember } from "/panels/layout.js";
 import { createFeed, createGraph } from "/panels/graph.js";
@@ -174,19 +174,12 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
     const fold = (name, content) => make("details", { open: true }, make("summary", { innerHTML: ICONS.down }, name), content);
     const sheet = { training: make("div", {}, fold("Run", fields), fold("Hardware", machine)), look: make("div", {}, looks) };
     sheets.replaceChildren(...Object.values(sheet));
-    groups.replaceChildren(...Object.entries(GROUPS).map(([group, { name, icon, tone }]) => {
-      const button = make("button", { className: "icon", type: "button", innerHTML: ICONS[icon], onclick: () => {
-        const shut = view.group === group && sideOpen();
-        view.group = group;
-        keepView();
-        openSide(!shut);
-        marks();
-      } });
-      button.dataset.group = group;
-      button.dataset.tip = name;
-      button.setAttribute("aria-label", name);
-      button.style.setProperty("--tone", tone);
-      return button;
+    groups.replaceChildren(...groupButtons(GROUPS, (group) => {
+      const shut = view.group === group && sideOpen();
+      view.group = group;
+      keepView();
+      openSide(!shut);
+      marks();
     }));
     marks();
   }
@@ -350,10 +343,6 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
     playing = !playing;
     halted = !playing;
     flightWords();
-  }
-
-  function changePace(way) {
-    pace.selectedIndex = Math.max(0, Math.min(pace.options.length - 1, pace.selectedIndex + way));
   }
 
   function drawPhases() {
@@ -748,8 +737,8 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
       v: () => chase.click(),
       ",": () => step(-1),
       ".": () => step(1),
-      "[": () => changePace(-1),
-      "]": () => changePace(1),
+      "[": () => stepThrough(pace, -1),
+      "]": () => stepThrough(pace, 1),
       t: () => feed?.flip(),
       f: () => { if (view.picked !== null) viewport.approachTo(); },
       Home: showAll,

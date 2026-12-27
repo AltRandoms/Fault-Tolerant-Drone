@@ -1,6 +1,6 @@
 import { airOf, between, eventsOf, frameOf, pathOf, settledAxes, snappedAt, spotAt } from "/flight.js";
 import { createData } from "/panels/data.js";
-import { make } from "/panels/fields.js";
+import { GONE, make, stepThrough } from "/panels/fields.js";
 import { ICONS, SHAPES } from "/panels/icons.js";
 import { calm, createLayout, recall, remember, shape, startTooltips } from "/panels/layout.js";
 import { createCompare } from "/panels/compare.js";
@@ -19,7 +19,6 @@ const TOUCH = matchMedia("(pointer: coarse)").matches;
 const SAVED = "drone-sandbox";
 const GROUND = ["ground", "ground_height", "ground_size", "ground_seed"];
 const BRUSHES = { Hill: { size: 9, height: 2 }, Dip: { size: 9, height: 2 }, Ridge: { size: 9, height: 3 }, Cliff: { size: 9, height: 3 }, Plateau: { size: 6, height: 3 }, Flat: { size: 4, height: 1 } };
-const GONE = "The app has stopped. Start app.py again and this page will reconnect by itself.";
 const REPEATING = ["ArrowLeft", "ArrowRight", "+", "=", "-", ",", ".", "[", "]"];
 const TOOLS = ["select", "area", "ground"];
 const COMFORT = "drone-comfort";
@@ -700,11 +699,6 @@ element("overview").onclick = fitView;
 element("undo").onclick = undo;
 element("redo").onclick = redo;
 
-function changePace(way) {
-  const pace = element("pace");
-  pace.selectedIndex = Math.max(0, Math.min(pace.options.length - 1, pace.selectedIndex + way));
-}
-
 function jump(way) {
   if (!result) return;
   const times = eventsOf(result).map((event) => event.time);
@@ -715,7 +709,6 @@ function jump(way) {
 document.addEventListener("click", (event) => { if (event.detail > 0 && document.activeElement?.matches("button, summary") && !event.target.closest("#menu")) document.activeElement.blur(); });
 document.addEventListener("pointerdown", () => document.body.classList.remove("tabbing"), true);
 document.addEventListener("change", (event) => { if (event.target.matches("select")) event.target.blur(); });
-
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "Tab") document.body.classList.add("tabbing");
@@ -752,8 +745,8 @@ document.addEventListener("keydown", (event) => {
     ArrowRight: () => moveTo(clock + (event.shiftKey ? 1 : 0.05)),
     ",": () => jump(-1),
     ".": () => jump(1),
-    "[": () => changePace(-1),
-    "]": () => changePace(1),
+    "[": () => stepThrough(element("pace"), -1),
+    "]": () => stepThrough(element("pace"), 1),
     r: () => { if (result) { moveTo(0); togglePlay(); } },
     c: () => element("follow").click(),
     t: () => timeline.flip(),

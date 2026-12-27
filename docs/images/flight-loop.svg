@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 460" width="960" height="460" role="img" aria-labelledby="t d" font-family="'IBM Plex Sans', 'Segoe UI', -apple-system, Helvetica, Arial, sans-serif">
+<title id="t">One flight step</title>
+<desc id="d">The pilot asks for motor powers. They reach the motors after a delay, the physics moves the drone, and noisy sensors report back to the pilot. The failure spotter reads the same readings and commands.</desc>
+<rect x=".5" y=".5" width="959" height="459" rx="8" fill="#111418" stroke="#303943"/>
+<rect x="40" y="132" width="210" height="92" rx="5" fill="#20262e" stroke="#3d4854"/>
+<rect x="40" y="140" width="3" height="76" fill="#5c9ddb"/>
+<text x="56" y="164.0" font-size="15" fill="#e1e6eb" font-weight="600">Pilot</text>
+<text x="56" y="184.0" font-size="13" fill="#a9b4bf">autopilot or policy,</text>
+<text x="56" y="203.0" font-size="13" fill="#a9b4bf">asks for four motor powers</text>
+<rect x="340" y="132" width="210" height="92" rx="5" fill="#20262e" stroke="#3d4854"/>
+<rect x="340" y="140" width="3" height="76" fill="#e6994f"/>
+<text x="356" y="164.0" font-size="15" fill="#e1e6eb" font-weight="600">Motors</text>
+<text x="356" y="184.0" font-size="13" fill="#a9b4bf">commands arrive 10 ms late,</text>
+<text x="356" y="203.0" font-size="13" fill="#a9b4bf">30 ms to change speed</text>
+<rect x="640" y="132" width="280" height="92" rx="5" fill="#20262e" stroke="#3d4854"/>
+<rect x="640" y="140" width="3" height="76" fill="#8fd9a8"/>
+<text x="656" y="164.0" font-size="15" fill="#e1e6eb" font-weight="600">Physics</text>
+<text x="656" y="184.0" font-size="13" fill="#a9b4bf">lift, drag, twist and gyroscopic</text>
+<text x="656" y="203.0" font-size="13" fill="#a9b4bf">effects, solved every 5 ms</text>
+<rect x="340" y="32" width="210" height="56" rx="5" fill="#20262e" stroke="#3d4854"/>
+<rect x="340" y="40" width="3" height="40" fill="#e0705f"/>
+<text x="356" y="65.0" font-size="15" fill="#e1e6eb" font-weight="600">Motor failure or wear</text>
+<rect x="640" y="32" width="130" height="56" rx="5" fill="#20262e" stroke="#3d4854"/>
+<text x="656" y="65.0" font-size="15" fill="#e1e6eb" font-weight="600">Wind</text>
+<rect x="790" y="32" width="130" height="56" rx="5" fill="#20262e" stroke="#3d4854"/>
+<text x="806" y="65.0" font-size="15" fill="#e1e6eb" font-weight="600">Terrain</text>
+<rect x="640" y="304" width="280" height="92" rx="5" fill="#20262e" stroke="#3d4854"/>
+<text x="656" y="336.0" font-size="15" fill="#e1e6eb" font-weight="600">Sensors</text>
+<text x="656" y="356.0" font-size="13" fill="#a9b4bf">position, speed, tilt and spin</text>
+<text x="656" y="375.0" font-size="13" fill="#a9b4bf">with random error</text>
+<rect x="340" y="304" width="210" height="92" rx="5" fill="#20262e" stroke="#3d4854"/>
+<rect x="340" y="312" width="3" height="76" fill="#d069a5"/>
+<text x="356" y="336.0" font-size="15" fill="#e1e6eb" font-weight="600">Failure spotter</text>
+<text x="356" y="356.0" font-size="13" fill="#a9b4bf">reads the last 0.2 s,</text>
+<text x="356" y="375.0" font-size="13" fill="#a9b4bf">gives a chance per motor</text>
+<path d="M250 178 L334 178" fill="none" stroke="#6f7d8b" stroke-width="1.6"/>
+<path d="M340 178 L331.0 173.5 L331.0 182.5 Z" fill="#6f7d8b"/>
+<path d="M550 178 L634 178" fill="none" stroke="#6f7d8b" stroke-width="1.6"/>
+<path d="M640 178 L631.0 173.5 L631.0 182.5 Z" fill="#6f7d8b"/>
+<path d="M445 88 L445 126" fill="none" stroke="#6f7d8b" stroke-width="1.6"/>
+<path d="M445 132 L440.5 123.0 L449.5 123.0 Z" fill="#6f7d8b"/>
+<path d="M705 88 L705 126" fill="none" stroke="#6f7d8b" stroke-width="1.6"/>
+<path d="M705 132 L700.5 123.0 L709.5 123.0 Z" fill="#6f7d8b"/>
+<path d="M855 88 L855 126" fill="none" stroke="#6f7d8b" stroke-width="1.6"/>
+<path d="M855 132 L850.5 123.0 L859.5 123.0 Z" fill="#6f7d8b"/>
+<path d="M780 224 L780 298" fill="none" stroke="#6f7d8b" stroke-width="1.6"/>
+<path d="M780 304 L775.5 295.0 L784.5 295.0 Z" fill="#6f7d8b"/>
+<text x="792" y="269" font-size="13" fill="#a9b4bf">true state</text>
+<path d="M640 350 L556 350" fill="none" stroke="#6f7d8b" stroke-width="1.6"/>
+<path d="M550 350 L559.0 354.5 L559.0 345.5 Z" fill="#6f7d8b"/>
+<path d="M780 396 L780 422 Q780 430 772 430 L153 430 Q145 430 145 422 L145 230" fill="none" stroke="#6f7d8b" stroke-width="1.6"/>
+<path d="M145 224 L149.5 233.0 L140.5 233.0 Z" fill="#6f7d8b"/>
+<text x="157" y="269" font-size="13" fill="#a9b4bf">readings</text>
+<circle cx="295" cy="178" r="3" fill="#6f7d8b"/>
+<path d="M295 178 L295 342 Q295 350 303 350 L334 350" fill="none" stroke="#6f7d8b" stroke-width="1.6"/>
+<path d="M340 350 L331.0 345.5 L331.0 354.5 Z" fill="#6f7d8b"/>
+<text x="306" y="269" font-size="13" fill="#a9b4bf">commands</text>
+</svg>

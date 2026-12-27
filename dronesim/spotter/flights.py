@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from dronesim.engine.damage import OPPOSITE
 from dronesim.engine.drone import Drone, Failure, Start
 from dronesim.engine.quick_drone import fly_quick
 from dronesim.engine.sensors import Sensors
@@ -21,7 +22,6 @@ SECONDS = 6.0
 TICKS = round(SECONDS / DT / EVERY) + 1
 CONTROL_DELAY = 0.01
 TYPICAL = Drone(motor_places=motor_places(SIZE, FRONT_SHARE))
-OPPOSITE = ((0, 2), (1, 3))
 
 
 @dataclass(frozen=True)

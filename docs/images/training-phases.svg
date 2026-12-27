@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 340" width="960" height="340" role="img" aria-labelledby="t d" font-family="'IBM Plex Sans', 'Segoe UI', -apple-system, Helvetica, Arial, sans-serif">
+<title id="t">Three training phases</title>
+<desc id="d">Hover, Targets and Failures. Each phase starts from the policy that passed the one before.</desc>
+<rect x=".5" y=".5" width="959" height="339" rx="8" fill="#111418" stroke="#303943"/>
+<rect x="32" y="36" width="256" height="100" rx="5" fill="#20262e" stroke="#3d4854"/>
+<rect x="32" y="44" width="3" height="84" fill="#5c9ddb"/>
+<text x="48" y="72.0" font-size="15" fill="#e1e6eb" font-weight="600">Hover</text>
+<text x="48" y="92.0" font-size="13" fill="#a9b4bf">hold one spot from a tilted,</text>
+<text x="48" y="111.0" font-size="13" fill="#a9b4bf">moving, spinning start</text>
+<path d="M160 136 L160 180" fill="none" stroke="#6f7d8b" stroke-width="1.6"/>
+<path d="M160 186 L155.5 177.0 L164.5 177.0 Z" fill="#6f7d8b"/>
+<rect x="32" y="186" width="256" height="100" rx="5" fill="#20262e" stroke="#3d4854"/>
+<text x="48" y="222.0" font-size="15" fill="#e1e6eb" font-weight="600">Test to pass</text>
+<text x="48" y="242.0" font-size="13" fill="#a9b4bf">Held within 0.5 m</text>
+<text x="48" y="261.0" font-size="13" fill="#a9b4bf">95% of flights</text>
+<path d="M288 236 L308 236 Q316 236 316 228 L316 94 Q316 86 324 86 L338 86" fill="none" stroke="#6f7d8b" stroke-width="1.6"/>
+<path d="M344 86 L335.0 81.5 L335.0 90.5 Z" fill="#6f7d8b"/>
+<rect x="344" y="36" width="256" height="100" rx="5" fill="#20262e" stroke="#3d4854"/>
+<rect x="344" y="44" width="3" height="84" fill="#8fd9a8"/>
+<text x="360" y="72.0" font-size="15" fill="#e1e6eb" font-weight="600">Targets</text>
+<text x="360" y="92.0" font-size="13" fill="#a9b4bf">fly through four areas,</text>
+<text x="360" y="111.0" font-size="13" fill="#a9b4bf">then hold the last one</text>
+<path d="M472 136 L472 180" fill="none" stroke="#6f7d8b" stroke-width="1.6"/>
+<path d="M472 186 L467.5 177.0 L476.5 177.0 Z" fill="#6f7d8b"/>
+<rect x="344" y="186" width="256" height="100" rx="5" fill="#20262e" stroke="#3d4854"/>
+<text x="360" y="222.0" font-size="15" fill="#e1e6eb" font-weight="600">Test to pass</text>
+<text x="360" y="242.0" font-size="13" fill="#a9b4bf">All four in 20 s: 99%</text>
+<text x="360" y="261.0" font-size="13" fill="#a9b4bf">Hover test: 95%</text>
+<path d="M600 236 L620 236 Q628 236 628 228 L628 94 Q628 86 636 86 L650 86" fill="none" stroke="#6f7d8b" stroke-width="1.6"/>
+<path d="M656 86 L647.0 81.5 L647.0 90.5 Z" fill="#6f7d8b"/>
+<rect x="656" y="36" width="256" height="100" rx="5" fill="#20262e" stroke="#3d4854"/>
+<rect x="656" y="44" width="3" height="84" fill="#e6994f"/>
+<text x="672" y="72.0" font-size="15" fill="#e1e6eb" font-weight="600">Failures</text>
+<text x="672" y="92.0" font-size="13" fill="#a9b4bf">lose one motor and stay up,</text>
+<text x="672" y="111.0" font-size="13" fill="#a9b4bf">lose two opposite and land</text>
+<path d="M784 136 L784 180" fill="none" stroke="#6f7d8b" stroke-width="1.6"/>
+<path d="M784 186 L779.5 177.0 L788.5 177.0 Z" fill="#6f7d8b"/>
+<rect x="656" y="186" width="256" height="100" rx="5" fill="#20262e" stroke="#3d4854"/>
+<text x="672" y="222.0" font-size="15" fill="#e1e6eb" font-weight="600">Test to pass</text>
+<text x="672" y="242.0" font-size="13" fill="#a9b4bf">Recovered: 90%</text>
+<text x="672" y="261.0" font-size="13" fill="#a9b4bf">Landed: 90%</text>
+<text x="32" y="312" font-size="13" fill="#a9b4bf">Each arrow to the right carries the policy that passed. Failures must also pass the Hover and Targets tests.</text>
+</svg>

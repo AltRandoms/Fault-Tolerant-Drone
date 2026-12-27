@@ -1,5 +1,5 @@
 import { MOTOR_NAMES } from "/scene/drone.js";
-import { createFields, make } from "/panels/fields.js";
+import { createFields, groupButtons, make } from "/panels/fields.js";
 import { ICONS, PICTURES, SHAPES } from "/panels/icons.js";
 import { createPicker } from "/panels/motors.js";
 
@@ -348,14 +348,7 @@ export function createPanels({ items, title, search, fields, groups, details }, 
     fields.querySelectorAll(".row, .actions, .tiles").forEach((node) => { node.inert = locked && !("live" in node.dataset); });
   }
 
-  groups.replaceChildren(...Object.entries(GROUPS).map(([group, { name, icon, tone }]) => {
-    const button = make("button", { className: "icon", type: "button", innerHTML: ICONS[icon], onclick: () => app.openGroup(group) });
-    button.dataset.group = group;
-    button.dataset.tip = name;
-    button.setAttribute("aria-label", name);
-    button.style.setProperty("--tone", tone);
-    return button;
-  }));
+  groups.replaceChildren(...groupButtons(GROUPS, (group) => app.openGroup(group)));
 
   search.oninput = refresh;
   search.onkeydown = (event) => { if (event.key === "Escape") { search.value = ""; refresh(); event.stopPropagation(); } };

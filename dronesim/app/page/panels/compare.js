@@ -1,4 +1,4 @@
-import { createFields, make } from "/panels/fields.js";
+import { GONE, createFields, make, stepThrough } from "/panels/fields.js";
 import { createFilm } from "/panels/film.js";
 import { createFeed, createGraph } from "/panels/graph.js";
 import { ICONS } from "/panels/icons.js";
@@ -39,7 +39,6 @@ const RETRY_AFTER = 2000;
 const SLOW = 250;
 const SAID = 2600;
 const WISHES = ["seed", "failure", "wind", "ground"];
-const GONE = "The app has stopped. Start app.py again and this page will reconnect by itself.";
 const pause = (time) => new Promise((resolve) => setTimeout(resolve, time));
 
 export function createCompare({ page, play, stop, pace, dice, last, solo, follow, chase, overview, keepIt, film: filmIt, scenes, list, everyone, table, readout, sheet, status, lamp, clock: counter, feed: bar, graph }, { viewport, showPath, nameWorld, makeRoom }) {
@@ -504,10 +503,6 @@ export function createCompare({ page, play, stop, pace, dice, last, solo, follow
     viewport.refresh();
   }
 
-  function changePace(way) {
-    pace.selectedIndex = Math.max(0, Math.min(pace.options.length - 1, pace.selectedIndex + way));
-  }
-
   const usual = () => ({ seed: 0, failure: about.failures[0], wind: about.wind.usual, ground: about.grounds[0] });
 
   async function learn() {
@@ -586,8 +581,8 @@ export function createCompare({ page, play, stop, pace, dice, last, solo, follow
       v: () => chase.click(),
       ",": () => step(-1),
       ".": () => step(1),
-      "[": () => changePace(-1),
-      "]": () => changePace(1),
+      "[": () => stepThrough(pace, -1),
+      "]": () => stepThrough(pace, 1),
       t: () => feed.flip(),
       f: () => { if (view.picked !== null) viewport.approachTo(); },
       Home: () => overview.click(),

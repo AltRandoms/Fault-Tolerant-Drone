@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 452" width="960" height="452" role="img" aria-labelledby="t d" font-family="'IBM Plex Sans', 'Segoe UI', -apple-system, Helvetica, Arial, sans-serif">
+<title id="t">How Compare works</title>
+<desc id="d">A seed creates one world. Four pilots fly it with the same delay, sensor error size and failure, and every flight gets one result.</desc>
+<rect x=".5" y=".5" width="959" height="451" rx="8" fill="#111418" stroke="#303943"/>
+<rect x="32" y="186" width="120" height="72" rx="5" fill="#20262e" stroke="#3d4854"/>
+<text x="48" y="217.5" font-size="15" fill="#e1e6eb" font-weight="600">Seed</text>
+<text x="48" y="237.5" font-size="13" fill="#a9b4bf">0 to 9,999</text>
+<rect x="212" y="122" width="196" height="200" rx="5" fill="#20262e" stroke="#3d4854"/>
+<text x="228" y="179.5" font-size="15" fill="#e1e6eb" font-weight="600">One world</text>
+<text x="228" y="199.5" font-size="13" fill="#a9b4bf">start position</text>
+<text x="228" y="218.5" font-size="13" fill="#a9b4bf">four areas</text>
+<text x="228" y="237.5" font-size="13" fill="#a9b4bf">wind and terrain</text>
+<text x="228" y="256.5" font-size="13" fill="#a9b4bf">which motors break</text>
+<text x="228" y="275.5" font-size="13" fill="#a9b4bf">and when</text>
+<path d="M152 222 L206 222" fill="none" stroke="#6f7d8b" stroke-width="1.6"/>
+<path d="M212 222 L203.0 217.5 L203.0 226.5 Z" fill="#6f7d8b"/>
+<rect x="476" y="32" width="226" height="76" rx="5" fill="#20262e" stroke="#3d4854"/>
+<rect x="476" y="40" width="3" height="60" fill="#e6994f"/>
+<text x="492" y="65.5" font-size="15" fill="#e1e6eb" font-weight="600">Autopilot</text>
+<text x="492" y="85.5" font-size="13" fill="#a9b4bf">not told about failures</text>
+<path d="M408 222 L434 222 Q442 222 442 214 L442 78 Q442 70 450 70 L470 70" fill="none" stroke="#6f7d8b" stroke-width="1.6"/>
+<path d="M476 70 L467.0 65.5 L467.0 74.5 Z" fill="#6f7d8b"/>
+<path d="M702 70 L728 70 Q736 70 736 78 L736 214 Q736 222 744 222 L764 222" fill="none" stroke="#6f7d8b" stroke-width="1.6"/>
+<path d="M770 222 L761.0 217.5 L761.0 226.5 Z" fill="#6f7d8b"/>
+<rect x="476" y="134" width="226" height="76" rx="5" fill="#20262e" stroke="#3d4854"/>
+<rect x="476" y="142" width="3" height="60" fill="#d069a5"/>
+<text x="492" y="167.5" font-size="15" fill="#e1e6eb" font-weight="600">Recovery autopilot</text>
+<text x="492" y="187.5" font-size="13" fill="#a9b4bf">told which motor broke</text>
+<path d="M408 222 L434 222 Q442 222 442 214 L442 180 Q442 172 450 172 L470 172" fill="none" stroke="#6f7d8b" stroke-width="1.6"/>
+<path d="M476 172 L467.0 167.5 L467.0 176.5 Z" fill="#6f7d8b"/>
+<path d="M702 172 L728 172 Q736 172 736 180 L736 214 Q736 222 744 222 L770 222" fill="none" stroke="#6f7d8b" stroke-width="1.6"/>
+<rect x="476" y="236" width="226" height="76" rx="5" fill="#20262e" stroke="#3d4854"/>
+<rect x="476" y="244" width="3" height="60" fill="#8fd9a8"/>
+<text x="492" y="269.5" font-size="15" fill="#e1e6eb" font-weight="600">Targets policy</text>
+<text x="492" y="289.5" font-size="13" fill="#a9b4bf">never practiced failures</text>
+<path d="M408 222 L434 222 Q442 222 442 230 L442 266 Q442 274 450 274 L470 274" fill="none" stroke="#6f7d8b" stroke-width="1.6"/>
+<path d="M476 274 L467.0 269.5 L467.0 278.5 Z" fill="#6f7d8b"/>
+<path d="M702 274 L728 274 Q736 274 736 266 L736 230 Q736 222 744 222 L770 222" fill="none" stroke="#6f7d8b" stroke-width="1.6"/>
+<rect x="476" y="338" width="226" height="76" rx="5" fill="#20262e" stroke="#3d4854"/>
+<rect x="476" y="346" width="3" height="60" fill="#5c9ddb"/>
+<text x="492" y="371.5" font-size="15" fill="#e1e6eb" font-weight="600">Failures policy</text>
+<text x="492" y="391.5" font-size="13" fill="#a9b4bf">practiced failures, not told</text>
+<path d="M408 222 L434 222 Q442 222 442 230 L442 368 Q442 376 450 376 L470 376" fill="none" stroke="#6f7d8b" stroke-width="1.6"/>
+<path d="M476 376 L467.0 371.5 L467.0 380.5 Z" fill="#6f7d8b"/>
+<path d="M702 376 L728 376 Q736 376 736 368 L736 230 Q736 222 744 222 L770 222" fill="none" stroke="#6f7d8b" stroke-width="1.6"/>
+<rect x="770" y="122" width="158" height="200" rx="5" fill="#20262e" stroke="#3d4854"/>
+<text x="786" y="151.0" font-size="15" fill="#e1e6eb" font-weight="600">Result</text>
+<text x="786" y="171.0" font-size="13" fill="#a9b4bf">Finished</text>
+<text x="786" y="190.0" font-size="13" fill="#a9b4bf">Unfinished</text>
+<text x="786" y="209.0" font-size="13" fill="#a9b4bf">Recovered</text>
+<text x="786" y="228.0" font-size="13" fill="#a9b4bf">Strayed</text>
+<text x="786" y="247.0" font-size="13" fill="#a9b4bf">Landed</text>
+<text x="786" y="266.0" font-size="13" fill="#a9b4bf">Landed late</text>
+<text x="786" y="285.0" font-size="13" fill="#a9b4bf">Crashed</text>
+<text x="786" y="304.0" font-size="13" fill="#a9b4bf">Left the arena</text>
+</svg>
