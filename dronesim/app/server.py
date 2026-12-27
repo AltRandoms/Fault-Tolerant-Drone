@@ -148,7 +148,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200, json.dumps(sandbox.describe_ground(wish)).encode())
             else:
                 self.reply(200, json.dumps(self.server.trainer.ask(wish)).encode())
-        except (AttributeError, KeyError, OverflowError, RecursionError, TypeError, ValueError) as problem:
+        except (AttributeError, KeyError, OSError, OverflowError, RecursionError, TypeError, ValueError) as problem:
             self.reply(400, json.dumps({"error": str(problem)}).encode(), Connection="close")
 
     def log_message(self, *details):

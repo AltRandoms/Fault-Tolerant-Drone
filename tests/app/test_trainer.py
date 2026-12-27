@@ -11,7 +11,7 @@ from dronesim.app.trainer import Trainer, planned
 from dronesim.training import hardware
 from dronesim.training.fit import best_plan
 from dronesim.training.phases import PHASES
-from dronesim.training.run import START, Plan
+from dronesim.training.run import START, Plan, claim
 
 ROUNDS_NEEDED = PHASES["hover"].rounds_needed
 
@@ -216,3 +216,13 @@ def test_the_hardware_is_saved_with_the_run(trainer):
     saved = hardware.load(trainer.folder() / "hardware.json")
     assert saved == hardware.Hardware("processor", 4, 2)
     assert saved.surroundings["CUDA_VISIBLE_DEVICES"] == ""
+
+
+def test_a_run_still_being_saved_by_an_older_app_is_not_trained_twice(trainer):
+    trainer.ask({"do": "start"})
+    trainer.ask({"do": "pause"})
+    held = claim(trainer.folder())
+    with pytest.raises(ValueError, match="still being saved"):
+        trainer.ask({"do": "resume"})
+    held.close()
+    assert trainer.ask({"do": "resume"})["status"] == "starting"

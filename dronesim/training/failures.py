@@ -13,7 +13,7 @@ class Failures(Targets):
     known = Targets.known + 6
     calm_start, latest = 0.5, 5.0
     fastest_spin, steadier = 30.0, 0.3
-    shortest_after, longest_after = 2.0, 12.0
+    shortest_after, longest_after = 2.0, 28.0
     staying_alive = 0.4
     soft_landing, any_landing = 20.0, 8.0
     sinking = 1.0
@@ -68,7 +68,7 @@ class Failures(Targets):
     def worth(self, before, power, change):
         speed, turning = self.state[:, 3:6], self.state[:, 10:13]
         off = self.off()
-        near = 0.5 / (1 + 4 * off**2) + 0.5 * (1 - off / 20).clamp(min=0)
+        near = 0.3 / (1 + 4 * off**2) + 0.7 * (1 - off / 20).clamp(min=0)
         descent = 1 / (1 + (speed[:, 2] + self.sinking).square()) * 1 / (1 + speed[:, :2].square().sum(dim=1) / 2)
         kept = torch.where(self.doomed, descent, near)
         tumbling = 0.01 * turning[:, :2].square().sum(dim=1).clamp(max=20)
@@ -79,8 +79,10 @@ class Failures(Targets):
         breaking = ~self.broken & (self.flown == self.breaks_at)
         self.broken = self.broken | breaking
         if self.cut_short:
-            left = self.shortest_after + (self.around(0.5)[:, 0] + 0.5) * (self.longest_after - self.shortest_after)
-            self.age = torch.where(breaking, self.age.maximum(self.steps - (left / self.tick).long()), self.age)
+            left = self.shortest_after + (self.around(0.5)[:, 0] + 0.5) ** 2 * (self.longest_after - self.shortest_after)
+            age = torch.where(breaking, self.steps - (left / self.tick).long(), self.age)
+            self.began = self.began + (self.age - age) * self.tick
+            self.age = age
         self.working.copy_(torch.where(self.broken[:, None], self.kinds[self.kind], self.working))
         self.left = torch.where(self.broken, 0, self.left)
         self.flown = self.flown + 1

@@ -148,3 +148,48 @@ def test_practice_never_gets_the_seed_of_the_exam():
     highest = limits["seed"] + 10_000 * limits["rounds"]
     assert highest < EXAM_SEED
     assert (highest + 1) * max(DRONES) < EXAM_SEED * (EXAMS + SHOWN)
+
+
+def test_pausing_before_the_first_round_still_tests_the_first_policy(short, tmp_path):
+    folder, stop = planned(tmp_path / "run"), threading.Event()
+    stop.set()
+    running.Run(folder, "cpu").train(stop)
+    assert [line["round"] for line in running.read_log(folder)] == [0, 1]
+
+
+def test_a_run_saves_between_tests(short, tmp_path, monkeypatch):
+    monkeypatch.setattr(running, "SAVE_EVERY", 1)
+    folder = planned(tmp_path / "run", every=100)
+    run = running.Run(folder, "cpu")
+    kept = []
+    monkeypatch.setattr(run, "keep", lambda: kept.append(run.done))
+    run.train(threading.Event())
+    assert kept == [1, 2, 3, 4, 4]
+
+
+def test_a_run_that_never_saved_starts_clean(short, tmp_path):
+    folder = planned(tmp_path / "run")
+    running.Run(folder, "cpu").test()
+    running.Run(folder, "cpu")
+    assert running.read_log(folder) == []
+
+
+def test_a_damaged_save_is_explained(short, tmp_path):
+    folder = planned(tmp_path / "run")
+    (folder / "latest.pt").write_bytes(b"half a file")
+    with pytest.raises(SystemExit, match="Start over"):
+        running.Run(folder, "cpu")
+
+
+def test_saving_waits_while_another_program_reads_the_file(tmp_path, monkeypatch):
+    tries, replace_now = [], running.os.replace
+
+    def busy_twice(*paths):
+        tries.append(paths)
+        if len(tries) < 3:
+            raise PermissionError
+        replace_now(*paths)
+
+    monkeypatch.setattr(running.os, "replace", busy_twice)
+    running.replace_file(tmp_path / "log.jsonl", lambda path: path.write_text("new"))
+    assert (tmp_path / "log.jsonl").read_text() == "new" and len(tries) == 3

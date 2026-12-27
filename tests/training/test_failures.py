@@ -155,7 +155,7 @@ def test_practice_ends_soon_after_a_failure_so_there_are_more_of_them():
     for one in (task, healthy):
         one.move(straight(one))
     left = (task.steps - task.age) * task.tick
-    assert 2 <= left.min() and left.max() <= 12.01 and (healthy.age == 0).all()
+    assert 2 <= left.min() and 20 < left.max() <= 28.01 and left.median() < 12 and (healthy.age == 0).all()
 
 
 @pytest.mark.parametrize("seconds, counts", [(19, True), (21, False)])
@@ -167,3 +167,10 @@ def test_the_exam_only_counts_landings_within_twenty_seconds(seconds, counts):
     task.flown = task.breaks_at + round(seconds / task.tick)
     exam.finish(torch.ones(task.count, dtype=torch.bool), 0)
     assert exam.landed.all() == counts and exam.landed.any() == counts
+
+
+def test_shortening_a_practice_flight_does_not_make_the_wind_jump():
+    task = Failures(500, "cpu", 0, healthy=0, spinning=1)
+    clock = task.began + task.age * task.tick
+    task.move(straight(task))
+    assert torch.allclose(task.began + task.age * task.tick, clock, atol=1e-3)

@@ -284,6 +284,7 @@ const sections = createSections({
   cover: hiddenBy,
   enter(next, from) {
     if (from === "sandbox") setPlaying(false);
+    if (from === "train") train.leave();
     menu.close();
     menu.enter(next);
     if (next !== "menu") layout?.apply(false);

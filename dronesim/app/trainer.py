@@ -12,7 +12,7 @@ from dronesim.training import hardware
 from dronesim.training.exams import describe_replay
 from dronesim.training.fit import best_plan
 from dronesim.training.phases import PHASES
-from dronesim.training.run import START, Plan, read_log, read_plan
+from dronesim.training.run import START, Plan, claim, read_log, read_plan, replace_file
 
 CODE = Path(__file__).parents[2]
 RUNS = CODE / "runs"
@@ -33,7 +33,7 @@ def last_words(folder):
     if "OutOfMemoryError" in said:
         return "It ran out of memory. Raise the memory limit or choose fewer drones"
     if "CUDA error" in said:
-        return "The graphics card had a fault. Continue goes on from the last test"
+        return "The graphics card had a fault. Continue goes on from the last save"
     return words[-1] if words else "It ended without saying why"
 
 
@@ -163,7 +163,7 @@ class Trainer:
             folder.mkdir(parents=True)
             if begun:
                 shutil.copyfile(begun, folder / START)
-            (folder / "plan.json").write_text(json.dumps(asdict(plan)))
+            replace_file(folder / "plan.json", lambda path: path.write_text(json.dumps(asdict(plan))))
             self.launch(folder, machine)
 
     def resume(self, machine=None, phase=USUAL.phase):
@@ -173,6 +173,10 @@ class Trainer:
             folder = self.folder(phase)
             if not folder:
                 raise ValueError("There is no paused training to go on with")
+            unused = claim(folder)
+            if not unused:
+                raise ValueError("The last round is still being saved. Try again in a minute")
+            unused.close()
             self.launch(folder, machine)
 
     def pause(self):
@@ -206,6 +210,7 @@ class Trainer:
     def status(self, folder, plan, log):
         ours = self.practicing == folder.parent.name
         if ours and self.working:
+            self.lines_before = min(self.lines_before, len(log))
             if self.told_to_stop:
                 return "pausing"
             return "training" if len(log) > self.lines_before else "starting"

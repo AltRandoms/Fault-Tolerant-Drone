@@ -2,6 +2,7 @@ import json
 import os
 import sys
 import threading
+import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -13,6 +14,8 @@ from dronesim.training.ppo import PPO, Settings
 
 
 START = "start.pt"
+SAVE_EVERY = 25
+TRIES = 100
 SETTINGS = {"patience": 0.995, "width": 128}
 
 
@@ -41,7 +44,36 @@ def read_log(folder):
 def replace_file(path, write):
     draft = path.with_suffix(".draft")
     write(draft)
-    os.replace(draft, path)
+    for left in reversed(range(TRIES)):
+        try:
+            return os.replace(draft, path)
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(0.02)
+
+
+def claim(folder):
+    file = open(folder / "in-use", "a")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            file.seek(0)
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        file.close()
+        return None
+    return file
+
+
+def read_policy(path, device):
+    try:
+        return torch.load(path, map_location=device, weights_only=True)
+    except Exception as problem:
+        raise SystemExit("This run's saved file is missing or damaged. Start over to train again.") from problem
 
 
 class Run:
@@ -53,9 +85,9 @@ class Run:
         settings = Settings(drones=self.plan.drones, rounds=self.plan.rounds, **SETTINGS, **phase.settings)
         self.done, saved = 0, None
         if (folder / "latest.pt").exists():
-            saved = torch.load(folder / "latest.pt", map_location=self.device, weights_only=True)
+            saved = read_policy(folder / "latest.pt", self.device)
             self.done = saved["done"]
-        self.log_only(lambda line: line["round"] <= self.done)
+        self.log_only(lambda line: saved and line["round"] <= self.done)
         seed = self.plan.seed + 10_000 * self.done
         self.task = phase.task(self.plan.drones, self.device, seed, fixed=self.plan.worlds == "fixed")
         self.learner = PPO(self.task, settings, seed)
@@ -67,7 +99,7 @@ class Run:
             if saved:
                 part.load_state_dict(saved[name])
         if phase.after and not saved:
-            self.learner.policy.load_state_dict(torch.load(folder / START, map_location=self.device, weights_only=True))
+            self.learner.policy.load_state_dict(read_policy(folder / START, self.device))
             if phase.boldness:
                 self.learner.policy.dare(phase.boldness)
         self.exam = phase.exam(self.device)
@@ -92,7 +124,7 @@ class Run:
         self.log(kind="test", round=self.done, passed=marks.passed, **asdict(marks))
 
     def train(self, stop):
-        if self.done == 0 and not stop.is_set():
+        if self.done == 0:
             self.test()
 
         def report(number, reward):
@@ -103,6 +135,8 @@ class Run:
             if number % self.plan.every == 0 or number == self.plan.rounds:
                 self.test()
                 self.keep()
+            elif number % SAVE_EVERY == 0:
+                self.keep()
             return not stop.is_set()
 
         self.learner.train(report, self.done)
@@ -111,6 +145,9 @@ class Run:
 
 def main():
     folder, stop = Path(sys.argv[1]), threading.Event()
+    claimed = claim(folder)
+    if not claimed:
+        raise SystemExit("This run is already being trained.")
 
     def listen():
         sys.stdin.read()
@@ -118,6 +155,7 @@ def main():
 
     threading.Thread(target=listen, daemon=True).start()
     Run(folder, load(folder / "hardware.json").use()).train(stop)
+    claimed.close()
 
 
 if __name__ == "__main__":

@@ -28,7 +28,7 @@ const WORDS = {
   none: ["Not trained yet", "Train"],
   starting: ["Getting ready", "Pause"],
   training: ["Learning", "Pause"],
-  pausing: ["Saving", "Pause"],
+  pausing: ["Finishing this round", "Pause"],
   paused: ["Paused", "Continue"],
   stopped: ["Training stopped", "Continue"],
   finished: ["Finished", "Train again"],
@@ -77,6 +77,9 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
   let news = recall(SAVED_NEWS);
   let told = "";
   let other = null;
+  let interrupted = "";
+  let leaving = false;
+  let replacing = false;
   let path = null;
   const kept = recall(SAVED_VIEW);
   const view = { size: kept.size >= SIZES.low && kept.size <= SIZES.high ? kept.size : SIZE, group: Object.hasOwn(GROUPS, kept.group) ? kept.group : "training", picked: null, solo: false, follow: false };
@@ -94,7 +97,8 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
   const measuring = () => run.fit?.status === "measuring";
   const deviceOf = (name) => facts.hardware.devices.find((item) => item.device === name);
   const tests = () => run.tests || [];
-  const passed = () => Boolean(tests().at(-1)?.passed);
+  const verdict = (now) => now?.tests?.findLast((test) => test.passed) || now?.tests?.at(-1);
+  const passed = () => Boolean(verdict(run)?.passed);
   const watchedTest = () => tests().find((test) => test.round === watched) || tests().at(-1);
   const about = () => facts.phases[phase];
   const count = () => replay?.shown ?? COUNT;
@@ -262,7 +266,8 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
     return seconds < 60 ? "Under 1 min" : `${Math.ceil(seconds / 60)} min`;
   }
 
-  const storyOf = (now) => (["finished", "stopped"].includes(now?.status) ? `${now.run} ${now.status} ${now.score?.length || 0}` : "");
+  const ended = (now) => ["finished", "stopped"].includes(now?.status) || (now?.status === "paused" && now.phase === interrupted);
+  const storyOf = (now) => (ended(now) ? `${now.run} ${now.status} ${now.score?.length || 0}` : "");
   const untold = () => [run, other].find((now) => storyOf(now) && news[now.phase] !== storyOf(now));
 
   function hear(key, story) {
@@ -271,6 +276,7 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
   }
 
   function dismiss() {
+    if (replacing) { replacing = false; words(); return; }
     const now = untold();
     if (now) hear(now.phase, storyOf(now));
     words();
@@ -283,27 +289,42 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
     words();
   }
 
+  function closer() {
+    const close = make("button", { type: "button", className: "icon small", innerHTML: ICONS.close, onclick: dismiss });
+    close.setAttribute("aria-label", "Close");
+    return close;
+  }
+
   function tellFinish() {
-    const now = untold();
-    const story = now ? `${phase} ${now.phase} ${storyOf(now)} ${now.tests?.length}` : "";
+    const now = replacing ? run : untold();
+    const story = replacing ? `replacing ${run.run}` : now ? `${phase} ${now.phase} ${storyOf(now)} ${now.tests?.length}` : "";
     if (story === told) return;
     told = story;
     if (finish.contains(document.activeElement)) primary.focus({ preventScroll: true });
     finish.hidden = !story;
     if (!story) { finish.replaceChildren(); return; }
     const { name, passing, failing, next } = PHASES[now.phase];
-    const [test, stopped, here] = [now.tests?.at(-1), now.status === "stopped", now === run];
+    const [test, stopped, here] = [verdict(now), now.status === "stopped", now === run];
     const good = Boolean(test?.passed);
     const button = (textContent, onclick, main) => make("button", { type: "button", textContent, className: main ? "main" : "", onclick });
     const visit = here ? [] : [button(`Open ${name}`, () => choose(now.phase), true)];
-    const watch = here && test && !stopped ? [button("Watch flight", () => { dismiss(); look(tests().at(-1).round, true); }, good && !next)] : [];
+    const watch = here && test && !stopped ? [button("Watch flight", () => { dismiss(); look(test.round, true); }, good && !next)] : [];
     const onward = here && good && !stopped && next ? [button(`Go to ${PHASES[next].name}`, () => { dismiss(); choose(next); }, true)] : [];
+    if (replacing || now.status === "paused") {
+      const at = `round ${now.score.length} of ${now.plan.rounds.toLocaleString("en")}`;
+      const [resume, anew] = [button("Continue", () => { dismiss(); press(); }, true), button("Start new run", () => { dismiss(); begin(); })];
+      finish.className = "short";
+      finish.replaceChildren(
+        make("div", { className: "title", innerHTML: ICONS.warn }, make("h2", { textContent: replacing ? "Start a new run?" : `${name} paused` }), closer()),
+        make("p", { textContent: replacing ? `This one is at ${at}. It stays saved, but Train shows only the newest run.` : `Saved at ${at} when you left Train.` }),
+        make("div", { className: "actions" }, ...(replacing ? [resume, anew] : here ? [resume] : visit)),
+      );
+      return;
+    }
     const again = here && (stopped || !good) ? [button(stopped ? "Continue" : "Train again", () => { dismiss(); press(); }, true)] : [];
-    const close = make("button", { type: "button", className: "icon small", innerHTML: ICONS.close, onclick: dismiss });
-    close.setAttribute("aria-label", "Close");
     finish.className = stopped ? "bad" : good ? "good" : "short";
     finish.replaceChildren(
-      make("div", { className: "title", innerHTML: ICONS[good && !stopped ? "done" : "warn"] }, make("h2", { textContent: stopped ? `${name} stopped` : good ? `${name} passed` : `${name} not passed` }), close),
+      make("div", { className: "title", innerHTML: ICONS[good && !stopped ? "done" : "warn"] }, make("h2", { textContent: stopped ? `${name} stopped` : good ? `${name} passed` : `${name} not passed` }), closer()),
       make("p", { textContent: stopped ? now.problem : !test ? "" : good ? passing(test) : `${failing(test, facts.phases[now.phase].test)} More rounds may help.` }),
       make("div", { className: "actions" }, ...visit, ...onward, ...again, ...watch),
     );
@@ -353,6 +374,7 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
     plan = plans[phase];
     run = { status: "none", phases: run.phases, busy: run.busy, ...(run.fit ? { fit: run.fit } : {}) };
     [watched, fitted, problem, other, halted] = [null, null, "", null, false];
+    replacing = false;
     keep();
     buildCard();
     drawPhases();
@@ -404,8 +426,8 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
     graph.setAttribute("aria-valuetext", chosen ? `Round ${chosen.round}, score ${Math.max(0, chosen.score).toFixed(0)}, ${percent(chosen.recovered ?? chosen.reached ?? chosen.held)} ${chosen.recovered !== null ? "recovered" : chosen.reached !== null ? "reached every area" : "held their spot"}` : "No tests yet");
     tellFinish();
     const late = untold();
-    refreshSwitch(run.busy ? "busy" : late ? (late.status === "stopped" ? "failed" : late.tests?.at(-1)?.passed ? "done" : "short") : "");
-    document.title = run.status === "training" && run.plan ? `${Math.floor((rounds / run.plan.rounds) * 100)}% ${PHASES[phase].name}` : late ? `${late.status === "stopped" ? "Stopped" : "Finished"}: ${PHASES[late.phase].name}` : TITLE;
+    refreshSwitch(run.busy ? "busy" : late ? (late.status === "stopped" ? "failed" : late.status === "paused" ? "short" : verdict(late)?.passed ? "done" : "short") : "");
+    document.title = run.status === "training" && run.plan ? `${Math.floor((rounds / run.plan.rounds) * 100)}% ${PHASES[phase].name}` : late ? `${{ stopped: "Stopped", paused: "Paused" }[late.status] || "Finished"}: ${PHASES[late.phase].name}` : TITLE;
   }
 
   function accept(answer) {
@@ -418,6 +440,8 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
     if (BUSY.includes(answer.status) && news[phase]) hear(phase, "");
     if (run.busy && run.busy !== phase && !answer.busy) checkOn(run.busy);
     if (answer.busy) other = null;
+    if (answer.busy === interrupted && answer.status === "training") interrupted = "";
+    if (run.run !== answer.run || BUSY.includes(answer.status)) replacing = false;
     if (busy() || !answer.plan || BUSY.includes(answer.status)) plan = { ...plan, ...(BUSY.includes(answer.status) ? answer.plan : {}) };
     run = answer;
     if (JSON.stringify([run.status, tests().length, run.run, run.phases, run.busy]) !== before) drawPhases();
@@ -425,6 +449,7 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
     words();
     draw();
     load();
+    if (leaving && answer.busy && answer.status !== "pausing") pauseOnLeaving();
   }
 
   async function load() {
@@ -495,11 +520,25 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
     }
   }
 
+  const begin = () => ask({ do: "start", plan, hardware });
+
+  function startOver() {
+    replacing = ["paused", "stopped"].includes(run.status) && Boolean(run.score?.length);
+    if (replacing) words();
+    else begin();
+  }
+
+  function pauseOnLeaving() {
+    leaving = false;
+    interrupted = run.busy || phase;
+    ask({ do: "pause" });
+  }
+
   function press() {
     if (primary.disabled) return;
     if (busy()) ask({ do: "pause" });
     else if (["paused", "stopped"].includes(run.status)) ask({ do: "resume", hardware });
-    else ask({ do: "start", plan, hardware });
+    else begin();
   }
 
   function look(round, again = false) {
@@ -573,7 +612,7 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
     look(list[Math.max(0, Math.min(list.length - 1, next))].round);
   };
   primary.onclick = press;
-  over.onclick = () => ask({ do: "start", plan, hardware });
+  over.onclick = startOver;
   newest.onclick = () => look(tests().at(-1).round);
   play.onclick = togglePlay;
   solo.onclick = () => setView({ solo: !view.solo });
@@ -604,7 +643,11 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
       words();
       await ask();
     },
-    enter() { opened = true; if (facts) { load(); ask(); draw(); marks(); } },
+    leave() {
+      leaving = asking;
+      if (!asking && (run.busy || busy())) pauseOnLeaving();
+    },
+    enter() { opened = true; leaving = false; if (facts) { load(); ask(); draw(); marks(); } },
     marks,
     refreshLook: () => { lookKit.refresh(); viewport.refresh(); },
     keys: {
@@ -619,7 +662,7 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
       t: () => feed?.flip(),
       f: () => { if (view.picked !== null) viewport.approachTo(); },
       Home: showAll,
-      Escape: () => (untold() ? dismiss() : release()),
+      Escape: () => (replacing || untold() ? dismiss() : release()),
     },
     watch: { get: () => view, set: setView, showAll },
     crowd: {
