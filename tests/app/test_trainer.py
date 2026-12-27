@@ -11,7 +11,7 @@ from dronesim.app.trainer import Trainer, planned
 from dronesim.training import hardware
 from dronesim.training.fit import best_plan
 from dronesim.training.phases import PHASES
-from dronesim.training.run import START, Plan, claim
+from dronesim.training.run import START, Plan, Run, claim
 
 ROUNDS_NEEDED = PHASES["hover"].rounds_needed
 
@@ -226,3 +226,35 @@ def test_a_run_still_being_saved_by_an_older_app_is_not_trained_twice(trainer):
         trainer.ask({"do": "resume"})
     held.close()
     assert trainer.ask({"do": "resume"})["status"] == "starting"
+
+
+def test_recordings_show_up_and_can_be_discarded(trainer):
+    trainer.ask({"do": "start"})
+    folder = trainer.folder()
+    write(trainer, exam_line(0), *(practiced(number) for number in range(1, 21)))
+    clips = trainer.recorded(folder)
+    clips.mkdir(parents=True)
+    (clips / "0010.flights").write_bytes(b"flight")
+    quick = ({"round": number, "score": 5.0, "held": 0.5} for number in (10, 11, 30))
+    (folder / "quick-7.jsonl").write_text("".join(json.dumps(line) + "\n" for line in quick))
+    now = trainer.now()
+    assert [(line["round"], line["recorded"]) for line in now["quick"]] == [(10, True), (11, False)]
+    assert now["recordings"] == 1 and trainer.flights("hover", folder.name, "10") == (b"flight", False)
+    now = trainer.ask({"do": "discard"})
+    assert now["recordings"] == 0 and not any(line["recorded"] for line in now["quick"]) and len(now["quick"]) == 2
+
+
+def test_a_new_run_clears_the_recordings_of_the_last_one(trainer):
+    trainer.ask({"do": "start"})
+    trainer.recorded(trainer.folder()).mkdir(parents=True)
+    trainer.ask({"do": "pause"})
+    trainer.ask({"do": "start"})
+    assert trainer.now()["recordings"] == 0 and not list(trainer.recordings.glob("*/*"))
+
+
+def test_a_discarded_folder_does_not_stop_the_training(tmp_path, monkeypatch):
+    monkeypatch.setattr("dronesim.training.hover.Hover.steps", 40)
+    (tmp_path / "plan.json").write_text(json.dumps(asdict(Plan(drones=16, rounds=2))))
+    run = Run(tmp_path, "cpu", tmp_path / "gone")
+    run.record()
+    assert not (tmp_path / "gone").exists()

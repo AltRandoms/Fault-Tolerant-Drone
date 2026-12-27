@@ -72,6 +72,7 @@ const app = {
   crowd: {
     picked: () => train.crowd.picked(),
     followed: () => train.crowd.followed(),
+    heading: () => train.crowd.heading(),
     pick: (index) => train.crowd.pick(index),
     isolate: (index) => train.crowd.isolate(index),
     trail: () => train.crowd.trail(),
@@ -270,7 +271,7 @@ startTooltips(element("tip"));
 const train = createTrain({
   page: element("train"), primary: element("train-play"), over: element("train-over"), phases: element("phases"), groups: element("train-groups"), details: element("train-details"), title: element("train-title"), sheets: element("train-sheets"), card: element("train-card"),
   status: element("train-status"), watching: element("watching"), feed: element("train-feed"), newest: element("newest"), graph: element("train-graph"), lamp: element("train-lamp"),
-  play: element("replay-play"), pace: element("replay-pace"), solo: element("train-solo"), follow: element("train-follow"), overview: element("train-overview"), finish: element("finish"),
+  play: element("replay-play"), pace: element("replay-pace"), solo: element("train-solo"), follow: element("train-follow"), chase: element("train-chase"), readout: element("train-drone"), overview: element("train-overview"), finish: element("finish"),
 }, {
   viewport, accent, accents: ACCENTS, style: () => app.look, setStyle: (changes) => app.setLook(changes), showPath: () => effects.path,
   refreshSwitch: (state) => { element("busy").hidden = !state; element("busy").className = state; },
@@ -282,6 +283,7 @@ const sections = createSections({
 }, {
   viewport,
   cover: hiddenBy,
+  mayGo: (from, go) => from !== "train" || train.mayLeave(go),
   enter(next, from) {
     if (from === "sandbox") setPlaying(false);
     if (from === "train") train.leave();
@@ -306,6 +308,7 @@ const menu = createMenu({ root: element("menu"), button: element("menu-button"),
       { label: "Follow the drone", keys: "C", get: () => app.follow, set: (on) => { setFollow(on); save(); }, only: "sandbox" },
       { label: "Show only one drone", keys: "I", get: () => train.watch.get().solo, set: (on) => train.watch.set({ solo: on }), only: "train" },
       { label: "Follow one drone", keys: "C", get: () => train.watch.get().follow, set: (on) => train.watch.set({ follow: on }), only: "train" },
+      { label: "Chase one drone", keys: "V", get: () => train.watch.get().chase, set: (on) => train.watch.set({ chase: on }), only: "train" },
       { label: "Live data", keys: "L", get: () => data.open, set: () => data.toggle(), only: "sandbox" },
       { label: "Failure spotter", keys: "N", get: () => data.spotting, set: (on) => data.spot(on), only: "sandbox" },
       { label: "Graph", keys: "G", get: () => layout.graphOpen, set: (on) => layout.open("graph", on) },

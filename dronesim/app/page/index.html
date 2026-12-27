@@ -50,6 +50,7 @@
 <div class="cluster" data-for="train" role="group" aria-label="View" hidden>
 <button id="train-solo" class="icon extra" data-icon="solo" data-tip="Show only one drone" data-keys="I" aria-label="Show only one drone"></button>
 <button id="train-follow" class="icon extra" data-icon="follow" data-tip="Keep the camera with one drone" data-keys="C" aria-label="Keep the camera with one drone"></button>
+<button id="train-chase" class="icon extra" data-icon="chase" data-tip="Chase one drone from behind" data-keys="V" aria-label="Chase one drone from behind"></button>
 <button id="train-overview" class="icon extra" data-icon="overview" data-tip="Show every drone" data-keys="Home" aria-label="Show every drone"></button>
 </div>
 </div>
@@ -94,7 +95,10 @@
 </main>
 <main id="train" class="section" aria-label="Train">
 <h1 class="unseen">Train</h1>
-<section class="readout" data-from="fade" aria-label="This run"><dl id="train-card"></dl></section>
+<div id="readouts" data-from="fade">
+<section class="readout" aria-label="This run"><dl id="train-card"></dl></section>
+<section id="train-drone" class="readout" aria-label="This drone" hidden></section>
+</div>
 <section id="finish" data-from="fade" role="status" hidden></section>
 <section id="progress" class="strip" data-from="bottom" aria-label="Progress">
 <div id="progress-handle" class="handle flat" role="separator" aria-orientation="horizontal" aria-label="Graph height" tabindex="0"></div>
@@ -196,11 +200,12 @@
 <dt><kbd>,</kbd><kbd>.</kbd></dt><dd>Last or next drone</dd>
 <dt><kbd>I</kbd></dt><dd>Show only one drone</dd>
 <dt><kbd>C</kbd></dt><dd>Keep the camera with one drone</dd>
+<dt><kbd>V</kbd></dt><dd>Chase it from behind</dd>
 <dt><kbd>F</kbd></dt><dd>Zoom to the drone you picked</dd>
 <dt><kbd>+</kbd><kbd>-</kbd></dt><dd>Zoom</dd>
 <dt><kbd>Home</kbd></dt><dd>Show every drone</dd>
 <dt><kbd>Esc</kbd></dt><dd>Let go of the drone, or close a message</dd>
-<dt><kbd>←</kbd><kbd>→</kbd></dt><dd>Last or next test, when the graph is selected</dd>
+<dt><kbd>←</kbd><kbd>→</kbd></dt><dd>Last or next recording, when the graph is selected</dd>
 <dt><kbd>T</kbd></dt><dd>Live or full graph</dd>
 <dt><kbd>S</kbd><kbd>G</kbd></dt><dd>Sidebar, graph</dd>
 <dt><kbd>?</kbd></dt><dd>Show this list</dd>

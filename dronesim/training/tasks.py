@@ -17,6 +17,8 @@ class Outcome:
 
 
 class Task:
+    copies = 1
+
     @property
     def known(self):
         return self.seen
@@ -31,8 +33,12 @@ class Task:
         self.endings = torch.zeros(2, dtype=torch.long, device=device)
         self.state = self.fresh()
 
+    def draw(self, chances, *columns):
+        drawn = chances(self.count // self.copies, *columns, device=self.device, generator=self.chance)
+        return drawn if self.copies == 1 else drawn.repeat(self.copies, *(1 for _ in columns))
+
     def around(self, most, columns=1):
-        return (torch.rand(self.count, columns, device=self.device, generator=self.chance) * 2 - 1) * most
+        return (self.draw(torch.rand, columns) * 2 - 1) * most
 
     def count_endings(self):
         counts = self.endings.tolist()

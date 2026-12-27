@@ -143,6 +143,7 @@ export function createGraph(canvas, pick) {
     for (let index = first; index <= last; index += 1) {
       if (xs[index] < view.from) continue;
       const picked = Math.abs(xs[index] - view.head) < 1e-6;
+      if (!dots[index] && !picked) continue;
       pen.fillStyle = picked ? tone("amber") : tone("field");
       pen.strokeStyle = picked ? tone("amber") : color;
       pen.beginPath(); pen.arc(x(xs[index]), y(ys[index]), picked ? 5 : 3.5, 0, Math.PI * 2); pen.fill(); pen.stroke();

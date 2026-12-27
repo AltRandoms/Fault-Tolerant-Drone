@@ -333,7 +333,10 @@ details[open]::details-content { opacity: 1; }
 #clock { min-width: calc(13ch); flex: none; text-align: right; font: 500 calc(13px * var(--grow))/1 var(--data); white-space: nowrap; }
 #timeline, #train-graph { display: block; width: calc(100% - 20px); height: calc(var(--graph) - 10px); margin: 0 10px; cursor: col-resize; touch-action: none; }
 
-.readout { position: absolute; left: 12px; top: 12px; min-width: calc(214px * var(--grow)); background: var(--panel); border: 1px solid var(--line); border-radius: var(--round-large); box-shadow: var(--lift); }
+#readouts { position: absolute; left: 12px; top: 12px; bottom: calc(var(--floor) + 12px); display: grid; gap: 8px; align-content: start; overflow: hidden; pointer-events: none; }
+.readout { min-width: calc(214px * var(--grow)); background: var(--panel); border: 1px solid var(--line); border-radius: var(--round-large); pointer-events: auto; }
+.readout h2 { padding: 9px 12px 0; font-size: calc(14px * var(--grow)); }
+.readout .gauges { grid-template-columns: 1fr 1fr; }
 .readout dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 20px; margin: 0; padding: 9px 12px 11px; }
 .readout dt { color: var(--quiet); }
 .readout dd { margin: 0; text-align: right; font: 500 calc(14px * var(--grow))/1.45 var(--data); }
@@ -472,13 +475,17 @@ kbd { margin-left: 8px; padding: 1px 6px; background: var(--field); border: 1px 
 @media (max-width: 700px) and (min-height: 521px) {
   .side { top: auto; height: var(--sheet); border-top: 1px solid var(--line); }
   .side-closed .side { transform: translateY(100%); }
-  .side .upright, .readout { display: none; }
+  .side .upright, #readouts { display: none; }
   body:not(.side-closed) #data, body:not(.side-closed) .strip, body:not(.side-closed) #brushes, body:not(.side-closed) #hint, body:not(.side-closed) #finish { visibility: hidden; }
+}
+@media (min-height: 521px) and (max-height: 800px) {
+  #readouts:has(#train-drone:not([hidden])) > :first-child { display: none; }
 }
 @media (max-height: 520px) {
   :root { --toolbar: 46px; }
   .graph-closed .feed { display: none; }
-  .readout { left: 8px; top: 8px; }
+  #readouts { left: 8px; top: 8px; }
+  #train-drone { display: none; }
   .readout dl { gap: 1px 16px; padding: 6px 10px 7px; }
   #home { justify-content: center; gap: 10px; padding: 12px 20px; }
   #home h1 { font-size: calc(20px * var(--grow)); }

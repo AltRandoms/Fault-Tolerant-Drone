@@ -4,6 +4,7 @@ import { calm, recall, remember } from "/panels/layout.js";
 import { createFeed, createGraph } from "/panels/graph.js";
 import { tone } from "/panels/theme.js";
 import { SIZE, createReplay, idle } from "/scene/crowd.js";
+import { MOTOR_NAMES } from "/scene/drone.js";
 import { COUNT } from "/scene/journey.js";
 
 const SAVED = "drone-training";
@@ -50,12 +51,14 @@ const GROUPS = {
 };
 const SIZES = { low: 1, high: 8, step: 0.5, unit: "×" };
 const WINDOW = 40;
+const READ_EVERY = 80;
+const SHARES = { Held: "held", Reached: "reached", Recovered: "recovered", Landed: "landed" };
 const GOALS = { Held: "hold", Reached: "reach", Recovered: "recover", Landed: "land" };
 
 const spell = (seconds) => (seconds < 90 ? `${Math.max(5, Math.round(seconds / 5) * 5)} seconds` : `${Math.round(seconds / 60)} minutes`);
 const percent = (share) => `${Math.floor(share * 100 + 1e-6)}%`;
 
-export function createTrain({ page, primary, over, phases, groups, details, title, sheets, card, status, watching, newest, graph, feed: bar, lamp, play, pace, solo, follow, overview, finish }, { viewport, accent, accents, style, setStyle, showPath, refreshSwitch, namePhase, openSide, sideOpen }) {
+export function createTrain({ page, primary, over, phases, groups, details, title, sheets, card, status, watching, newest, graph, feed: bar, lamp, play, pace, solo, follow, chase, overview, finish, readout }, { viewport, accent, accents, style, setStyle, showPath, refreshSwitch, namePhase, openSide, sideOpen }) {
   let facts = null;
   let run = { status: "none" };
   let phase = "hover";
@@ -64,6 +67,8 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
   let hardware = null;
   let fitted = null;
   let watched = null;
+  let points = [];
+  let current = null;
   let replay = null;
   let shown = "";
   let opened = false;
@@ -79,13 +84,16 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
   let other = null;
   let interrupted = "";
   let leaving = false;
-  let replacing = false;
+  let question = null;
+  let excused = false;
   let path = null;
+  let readAt = 0;
   const kept = recall(SAVED_VIEW);
-  const view = { size: kept.size >= SIZES.low && kept.size <= SIZES.high ? kept.size : SIZE, group: Object.hasOwn(GROUPS, kept.group) ? kept.group : "training", picked: null, solo: false, follow: false };
+  const view = { size: kept.size >= SIZES.low && kept.size <= SIZES.high ? kept.size : SIZE, group: Object.hasOwn(GROUPS, kept.group) ? kept.group : "training", picked: null, solo: false, follow: false, chase: false };
   const [fields, machine, looks] = [make("div"), make("div"), make("div")];
   let timer = null;
   let asking = false;
+  let fetching = false;
   let problem = "";
   let outputs = {};
   let feed = null;
@@ -99,7 +107,9 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
   const tests = () => run.tests || [];
   const verdict = (now) => now?.tests?.findLast((test) => test.passed) || now?.tests?.at(-1);
   const passed = () => Boolean(verdict(run)?.passed);
-  const watchedTest = () => tests().find((test) => test.round === watched) || tests().at(-1);
+  const recorded = () => points.filter((point) => point.recorded);
+  const find = (round) => recorded().find((point) => point.round === round);
+  const watchedPoint = () => find(watched ?? current) || recorded().at(-1);
   const about = () => facts.phases[phase];
   const count = () => replay?.shown ?? COUNT;
   const keepView = () => remember(SAVED_VIEW, { size: view.size, group: view.group });
@@ -222,7 +232,7 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
         lookKit.row("Drawn size", drawn.box, { target: drawn.input, help: "Picture only", back: { text: String(SIZE), needed: () => view.size !== SIZE, run: () => setView({ size: SIZE }) } })),
       fold("Watch",
         lookKit.row("Show", lookKit.choice("Drones to show", [["All", false], ["One", true]], () => view.solo, (on) => setView({ solo: on })), { help: "Show every drone, or only one" }),
-        lookKit.row("Follow", lookKit.choice("Follow", [["Off", false], ["On", true]], () => view.follow, (on) => setView({ follow: on })), { help: "Move the camera with one drone" }),
+        lookKit.row("Camera", lookKit.choice("Camera", [["Free", "free"], ["Follow", "follow"], ["Chase", "chase"]], () => (view.chase ? "chase" : view.follow ? "follow" : "free"), (way) => setView({ follow: way !== "free", chase: way === "chase" })), { help: "Chase: from behind, looking where the drone faces" }),
         lookKit.row("Drone", which.box, { target: which.input, help: "Or click one in the scene" })),
     );
     lookKit.refresh();
@@ -233,11 +243,14 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
     const old = view.picked;
     Object.assign(view, changes);
     if (view.picked === null) {
-      if (changes.solo || changes.follow) view.picked = 0;
+      if (changes.solo || changes.follow || changes.chase) view.picked = 0;
       else view.solo = view.follow = false;
     }
+    if (changes.chase) view.follow = true;
+    if (!view.follow) view.chase = false;
     if (view.picked !== old) path = null;
-    if (view.follow && !followed) viewport.approach();
+    if (changes.chase) viewport.chase();
+    else if (view.follow && !followed) viewport.approach();
     if ("size" in changes) keepView();
     viewButtons();
   }
@@ -245,8 +258,34 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
   function viewButtons() {
     solo.setAttribute("aria-pressed", view.solo);
     follow.setAttribute("aria-pressed", view.follow);
+    chase.setAttribute("aria-pressed", view.chase);
+    readings();
     lookKit.refresh();
     viewport.refresh();
+  }
+
+  const meters = [1, 0, 2, 3].map((motor) => {
+    const value = make("output", {});
+    const meter = make("div", { className: "gauge" }, make("span", { textContent: MOTOR_NAMES[motor] }), value, make("i", {}));
+    meter.style.setProperty("--tone", `var(--motor-${motor})`);
+    return { motor, value, meter };
+  });
+  const readouts = ["Height", "Speed", "Tilt", "Spin"].map((name) => ({ name, value: make("dd", {}) }));
+  const heading = make("h2", {});
+  readout.append(heading, make("dl", {}, ...readouts.flatMap(({ name, value }) => [make("dt", { textContent: name }), value])), make("div", { className: "gauges" }, ...meters.map(({ meter }) => meter)));
+
+  function readings(now = 0) {
+    readAt = now;
+    readout.hidden = view.picked === null || !replay;
+    if (readout.hidden) return;
+    const { height, speed, tilt, spin, power, broken } = replay.facts(view.picked, clock);
+    heading.textContent = `Drone ${view.picked + 1}`;
+    [`${height.toFixed(1)} m`, `${speed.toFixed(1)} m/s`, `${tilt.toFixed(0)}°`, `${Math.abs(spin).toFixed(1)} turns/s`].forEach((text, at) => { readouts[at].value.textContent = text; });
+    meters.forEach(({ motor, value, meter }) => {
+      value.textContent = broken[motor] ? "Broken" : `${Math.round(power[motor] * 100)}%`;
+      meter.classList.toggle("broken", broken[motor]);
+      meter.style.setProperty("--share", broken[motor] ? 0 : power[motor]);
+    });
   }
 
   const release = () => setView({ picked: null });
@@ -276,7 +315,7 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
   }
 
   function dismiss() {
-    if (replacing) { replacing = false; words(); return; }
+    if (question) { question = null; words(); return; }
     const now = untold();
     if (now) hear(now.phase, storyOf(now));
     words();
@@ -296,37 +335,38 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
   }
 
   function tellFinish() {
-    const now = replacing ? run : untold();
-    const story = replacing ? `replacing ${run.run}` : now ? `${phase} ${now.phase} ${storyOf(now)} ${now.tests?.length}` : "";
+    const now = untold();
+    const story = question ? question.title : now ? `${phase} ${now.phase} ${storyOf(now)} ${now.tests?.length}` : "";
     if (story === told) return;
     told = story;
     if (finish.contains(document.activeElement)) primary.focus({ preventScroll: true });
     finish.hidden = !story;
     if (!story) { finish.replaceChildren(); return; }
+    const button = (textContent, onclick, main) => make("button", { type: "button", textContent, className: main ? "main" : "", onclick });
+    const message = (kind, icon, title, text, ...actions) => {
+      finish.className = kind;
+      finish.replaceChildren(make("div", { className: "title", innerHTML: ICONS[icon] }, make("h2", { textContent: title }), closer()), make("p", { textContent: text }), make("div", { className: "actions" }, ...actions));
+    };
+    if (question) {
+      message("short", "warn", question.title, question.text, ...question.answers.map(([label, answer], at) => button(label, () => { dismiss(); answer?.(); }, !at)));
+      return;
+    }
     const { name, passing, failing, next } = PHASES[now.phase];
     const [test, stopped, here] = [verdict(now), now.status === "stopped", now === run];
     const good = Boolean(test?.passed);
-    const button = (textContent, onclick, main) => make("button", { type: "button", textContent, className: main ? "main" : "", onclick });
     const visit = here ? [] : [button(`Open ${name}`, () => choose(now.phase), true)];
     const watch = here && test && !stopped ? [button("Watch flight", () => { dismiss(); look(test.round, true); }, good && !next)] : [];
     const onward = here && good && !stopped && next ? [button(`Go to ${PHASES[next].name}`, () => { dismiss(); choose(next); }, true)] : [];
-    if (replacing || now.status === "paused") {
-      const at = `round ${now.score.length} of ${now.plan.rounds.toLocaleString("en")}`;
-      const [resume, anew] = [button("Continue", () => { dismiss(); press(); }, true), button("Start new run", () => { dismiss(); begin(); })];
-      finish.className = "short";
-      finish.replaceChildren(
-        make("div", { className: "title", innerHTML: ICONS.warn }, make("h2", { textContent: replacing ? "Start a new run?" : `${name} paused` }), closer()),
-        make("p", { textContent: replacing ? `This one is at ${at}. It stays saved, but Train shows only the newest run.` : `Saved at ${at} when you left Train.` }),
-        make("div", { className: "actions" }, ...(replacing ? [resume, anew] : here ? [resume] : visit)),
-      );
+    if (now.status === "paused") {
+      message("short", "warn", `${name} paused`, `Saved at ${reached(now)} when you left Train.`, ...(here ? [button("Continue", () => { dismiss(); press(); }, true)] : visit));
       return;
     }
     const again = here && (stopped || !good) ? [button(stopped ? "Continue" : "Train again", () => { dismiss(); press(); }, true)] : [];
-    finish.className = stopped ? "bad" : good ? "good" : "short";
-    finish.replaceChildren(
-      make("div", { className: "title", innerHTML: ICONS[good && !stopped ? "done" : "warn"] }, make("h2", { textContent: stopped ? `${name} stopped` : good ? `${name} passed` : `${name} not passed` }), closer()),
-      make("p", { textContent: stopped ? now.problem : !test ? "" : good ? passing(test) : `${failing(test, facts.phases[now.phase].test)} More rounds may help.` }),
-      make("div", { className: "actions" }, ...visit, ...onward, ...again, ...watch),
+    message(
+      stopped ? "bad" : good ? "good" : "short", good && !stopped ? "done" : "warn",
+      stopped ? `${name} stopped` : good ? `${name} passed` : `${name} not passed`,
+      stopped ? now.problem : !test ? "" : good ? passing(test) : `${failing(test, facts.phases[now.phase].test)} More rounds may help.`,
+      ...visit, ...onward, ...again, ...watch,
     );
   }
 
@@ -373,8 +413,9 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
     phase = next;
     plan = plans[phase];
     run = { status: "none", phases: run.phases, busy: run.busy, ...(run.fit ? { fit: run.fit } : {}) };
+    gather();
     [watched, fitted, problem, other, halted] = [null, null, "", null, false];
-    replacing = false;
+    question = null;
     keep();
     buildCard();
     drawPhases();
@@ -390,7 +431,8 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
     const [said, action] = WORDS[run.status];
     const elsewhere = Boolean(run.busy) && run.busy !== phase;
     const rounds = run.score?.length || 0;
-    const test = tests().at(-1);
+    const latest = (key) => points.findLast((point) => typeof point[key] === "number")?.[key];
+    const share = (key) => (latest(key) === undefined ? "–" : percent(latest(key)));
     const left = timeLeft();
     const small = card.offsetParent === null;
     const now = run.status !== "training" ? said : small ? [`${rounds} / ${run.plan.rounds}`, left].filter((part) => part && part !== "–").join(", ") : PHASES[phase].learning;
@@ -402,7 +444,7 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
     over.disabled = measuring() || busy() || run.status === "none" || asking || elsewhere;
     status.textContent = status.dataset.tip = problem || (run.status === "stopped" ? run.problem : now);
     lamp.className = `lamp ${problem || run.status === "stopped" ? "crashed" : run.status === "training" ? "flying" : run.status === "finished" && passed() ? "landed" : ""}`;
-    const chosen = watchedTest();
+    const chosen = watchedPoint();
     watching.textContent = !chosen ? "" : chosen.round ? `Round ${chosen.round}` : PHASES[phase].before;
     newest.hidden = watched === null;
     const [last, crash] = [run.score?.at(-1), run.crashed?.filter((share) => share !== null).at(-1)];
@@ -411,19 +453,16 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
     outputs["Time left"].hidden = outputs["Time left"].previousSibling.hidden = !left;
     outputs.Score.textContent = last === undefined ? "–" : Math.max(0, last).toFixed(0);
     outputs.Crashed.textContent = crash === undefined ? "–" : percent(crash);
-    outputs.Held.textContent = test ? percent(test.held) : "–";
-    if (outputs.Recovered) outputs.Recovered.textContent = test ? percent(test.recovered) : "–";
-    if (outputs.Landed) outputs.Landed.textContent = test ? percent(test.landed) : "–";
-    if (outputs.Reached) outputs.Reached.textContent = test ? percent(test.reached) : "–";
-    if (outputs.Time) outputs.Time.textContent = test?.seconds ? `${test.seconds.toFixed(1)} s` : "–";
+    Object.entries(SHARES).filter(([name]) => outputs[name]).forEach(([name, key]) => { outputs[name].textContent = share(key); });
+    if (outputs.Time) outputs.Time.textContent = latest("seconds") === undefined ? "–" : `${latest("seconds").toFixed(1)} s`;
     [...fields.querySelectorAll(".row"), ...machine.querySelectorAll(".row")].forEach((row) => { row.inert = busy() || measuring(); });
     const auto = machine.querySelector("#auto");
     auto.textContent = measuring() ? "Cancel" : "Auto set";
     auto.disabled = Boolean(run.busy) || busy() || asking;
     machine.querySelector("#fit-note").textContent = fitWords();
-    graph.setAttribute("aria-valuemax", tests().length ? tests().length - 1 : 0);
-    graph.setAttribute("aria-valuenow", chosen ? tests().indexOf(chosen) : 0);
-    graph.setAttribute("aria-valuetext", chosen ? `Round ${chosen.round}, score ${Math.max(0, chosen.score).toFixed(0)}, ${percent(chosen.recovered ?? chosen.reached ?? chosen.held)} ${chosen.recovered !== null ? "recovered" : chosen.reached !== null ? "reached every area" : "held their spot"}` : "No tests yet");
+    graph.setAttribute("aria-valuemax", Math.max(0, recorded().length - 1));
+    graph.setAttribute("aria-valuenow", chosen ? recorded().indexOf(chosen) : 0);
+    graph.setAttribute("aria-valuetext", chosen ? `Round ${chosen.round}, score ${Math.max(0, chosen.score).toFixed(0)}, ${percent(chosen.recovered ?? chosen.reached ?? chosen.held)} ${typeof chosen.recovered === "number" ? "recovered" : typeof chosen.reached === "number" ? "reached every area" : "held their spot"}` : "No tests yet");
     tellFinish();
     const late = untold();
     refreshSwitch(run.busy ? "busy" : late ? (late.status === "stopped" ? "failed" : late.status === "paused" ? "short" : verdict(late)?.passed ? "done" : "short") : "");
@@ -441,9 +480,10 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
     if (run.busy && run.busy !== phase && !answer.busy) checkOn(run.busy);
     if (answer.busy) other = null;
     if (answer.busy === interrupted && answer.status === "training") interrupted = "";
-    if (run.run !== answer.run || BUSY.includes(answer.status)) replacing = false;
+    if (run.run !== answer.run || (BUSY.includes(answer.status) && !busy())) question = null;
     if (busy() || !answer.plan || BUSY.includes(answer.status)) plan = { ...plan, ...(BUSY.includes(answer.status) ? answer.plan : {}) };
     run = answer;
+    gather();
     if (JSON.stringify([run.status, tests().length, run.run, run.phases, run.busy]) !== before) drawPhases();
     kit.refresh();
     words();
@@ -452,28 +492,40 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
     if (leaving && answer.busy && answer.status !== "pausing") pauseOnLeaving();
   }
 
+  function gather() {
+    const known = tests().map((test) => ({ ...test, test: true, recorded: true }));
+    const rounds = new Set(known.map(({ round }) => round));
+    points = [...known, ...(run.quick || []).filter(({ round }) => !rounds.has(round))].sort((a, b) => a.round - b.round);
+  }
+
   async function load() {
     if (!opened) return;
-    const test = watchedTest();
-    const key = test ? `${phase}/${run.run}/${test.round}` : phase;
+    const watching = watched === null && busy() && replay && !halted && clock < replay.seconds && shown.startsWith(`${phase}/${run.run}/`);
+    if (!watching || !find(current)) current = recorded().at(-1)?.round ?? null;
+    const point = watchedPoint();
+    const key = point ? `${phase}/${run.run}/${point.round}` : phase;
     if (key === shown) return;
     shown = key;
-    if (!test) { swap(null); return; }
+    if (!point) { swap(null); return; }
+    if (fetching) return;
+    fetching = true;
     try {
-      const response = await fetch(`/training/flights/${phase}/${encodeURIComponent(run.run)}/${test.round}`);
+      const response = await fetch(`/training/flights/${phase}/${encodeURIComponent(run.run)}/${point.round}`);
       if (!response.ok) throw new Error("Missing");
       const numbers = await response.arrayBuffer();
       if (shown === key) swap(createReplay(numbers, about().replay));
     } catch {
       if (shown === key) shown = "";
     }
+    fetching = false;
+    if (shown && shown !== key) { shown = ""; load(); }
   }
 
   function swap(next) {
     const many = count();
     replay = next;
     path = null;
-    if (view.picked !== null && view.picked >= count()) Object.assign(view, { picked: null, solo: false, follow: false });
+    if (view.picked !== null && view.picked >= count()) Object.assign(view, { picked: null, solo: false, follow: false, chase: false });
     if (many !== count()) buildLooks();
     if (replay && !halted && (busy() || cued)) restart();
     else {
@@ -489,6 +541,11 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
 
   function blend() {
     if (viewport.where === "train" && !viewport.travelling) viewport.travel("train", calm() ? 0 : AGAIN);
+  }
+
+  function next() {
+    if (watched !== null || current === recorded().at(-1)?.round) restart();
+    else if (!fetching) load();
   }
 
   function restart() {
@@ -522,10 +579,36 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
 
   const begin = () => ask({ do: "start", plan, hardware });
 
+  const reached = (now) => `round ${now.score.length} of ${now.plan.rounds.toLocaleString("en")}`;
+  const clips = (count) => `${count} recording${count === 1 ? "" : "s"}`;
+
   function startOver() {
-    replacing = ["paused", "stopped"].includes(run.status) && Boolean(run.score?.length);
-    if (replacing) words();
-    else begin();
+    const unfinished = ["paused", "stopped"].includes(run.status) && Boolean(run.score?.length);
+    const count = recorded().filter(({ test }) => !test).length;
+    if (!unfinished && !count) { begin(); return; }
+    question = {
+      title: "Start a new run?",
+      text: [unfinished && `This one is at ${reached(run)}. It stays saved, but Train shows only the newest run.`, count && `Its ${clips(count)} will be deleted.`].filter(Boolean).join(" "),
+      answers: [unfinished ? ["Continue this run", press] : ["Keep recordings"], ["Start new run", begin]],
+    };
+    words();
+  }
+
+  function mayLeave(go) {
+    if (excused || !run.recordings) { excused = false; return true; }
+    question = {
+      title: "Leave Train?",
+      text: `${run.busy ? "Training will finish this round and pause. " : ""}Your ${clips(run.recordings)} will be deleted. What it learned and the test flights stay saved.`,
+      answers: [["Stay"], ["Leave", () => { excused = true; go(); }]],
+    };
+    words();
+    return false;
+  }
+
+  async function discard() {
+    [watched, current] = [null, null];
+    await fetch("/training", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ do: "discard", phase }) }).catch(() => null);
+    if (!run.busy) ask();
   }
 
   function pauseOnLeaving() {
@@ -538,12 +621,13 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
     if (primary.disabled) return;
     if (busy()) ask({ do: "pause" });
     else if (["paused", "stopped"].includes(run.status)) ask({ do: "resume", hardware });
-    else begin();
+    else startOver();
   }
 
   function look(round, again = false) {
-    if (round === watchedTest()?.round) { if (again || !playing) replayNow(); return; }
-    watched = round === tests().at(-1)?.round ? null : round;
+    if (round === watchedPoint()?.round) { if (again || !playing) replayNow(); return; }
+    watched = round === recorded().at(-1)?.round ? null : round;
+    if (watched === null) current = round;
     [cued, halted] = [true, false];
     words();
     draw();
@@ -561,8 +645,8 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
   };
   const floor = (value) => Math.max(0, Math.min(100, value));
   const tested = (key, scale, color) => {
-    const real = tests().filter((test) => typeof test[key] === "number");
-    return [{ xs: real.map((test) => test.round), ys: real.map((test) => (scale === 100 ? Math.floor(test[key] * 100 + 1e-6) : test[key])), color: tone(color), dots: true }];
+    const real = points.filter((point) => typeof point[key] === "number");
+    return [{ xs: real.map((test) => test.round), ys: real.map((test) => (scale === 100 ? Math.floor(test[key] * 100 + 1e-6) : test[key])), color: tone(color), dots: real.map((point) => Boolean(point.test)) }];
   };
   const series = {
     Score: () => [{ xs: (run.score || []).map((_, index) => index + 1), ys: (run.score || []).map(floor), color: tone("blue") }],
@@ -583,7 +667,7 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
     const { rounds } = run.plan || plan;
     const done = run.score?.length || 0;
     const span = Math.min(WINDOW, rounds);
-    const chosen = watchedTest();
+    const chosen = watchedPoint();
     chart.show({
       lanes: feed.shown.map((name) => ({ name, ...channels[name], goal: 100 * (about().test[GOALS[name]] || 0), lines: series[name]() })),
       live: feed.live,
@@ -598,14 +682,14 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
   }
 
   function nearest(round) {
-    return tests().reduce((best, test) => (best && Math.abs(best.round - round) <= Math.abs(test.round - round) ? best : test), null);
+    return recorded().reduce((best, test) => (best && Math.abs(best.round - round) <= Math.abs(test.round - round) ? best : test), null);
   }
 
   graph.onkeydown = (event) => {
-    const list = tests();
+    const list = recorded();
     if (!list.length) return;
-    const at = list.indexOf(watchedTest());
-    const next = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: list.length - 1 }[event.key];
+    const at = list.indexOf(watchedPoint());
+    const next = { ArrowLeft: at - 1, ArrowRight: at + 1 }[event.key];
     if (next === undefined) return;
     event.preventDefault();
     event.stopPropagation();
@@ -613,10 +697,11 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
   };
   primary.onclick = press;
   over.onclick = startOver;
-  newest.onclick = () => look(tests().at(-1).round);
+  newest.onclick = () => look(recorded().at(-1).round);
   play.onclick = togglePlay;
   solo.onclick = () => setView({ solo: !view.solo });
   follow.onclick = () => setView({ follow: !view.follow });
+  chase.onclick = () => setView({ chase: !view.chase });
   overview.onclick = showAll;
 
   return {
@@ -643,9 +728,11 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
       words();
       await ask();
     },
+    mayLeave,
     leave() {
       leaving = asking;
       if (!asking && (run.busy || busy())) pauseOnLeaving();
+      if (run.recordings) discard();
     },
     enter() { opened = true; leaving = false; if (facts) { load(); ask(); draw(); marks(); } },
     marks,
@@ -655,6 +742,7 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
       r: replayNow,
       i: () => solo.click(),
       c: () => follow.click(),
+      v: () => chase.click(),
       ",": () => step(-1),
       ".": () => step(1),
       "[": () => changePace(-1),
@@ -662,12 +750,13 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
       t: () => feed?.flip(),
       f: () => { if (view.picked !== null) viewport.approachTo(); },
       Home: showAll,
-      Escape: () => (replacing || untold() ? dismiss() : release()),
+      Escape: () => (question || untold() ? dismiss() : release()),
     },
     watch: { get: () => view, set: setView, showAll },
     crowd: {
       picked: () => view.picked,
       followed: () => (view.follow ? view.picked : null),
+      heading: () => (view.chase && replay ? replay.heading(view.picked, clock) : null),
       pick: (index) => { if (index !== null || !(view.solo || view.follow)) setView({ picked: index }); },
       isolate: (index) => setView({ picked: index, solo: true, follow: true }),
       trail() {
@@ -683,11 +772,12 @@ export function createTrain({ page, primary, over, phases, groups, details, titl
       return view.solo ? poses.map((pose, index) => (index === view.picked ? pose : { ...pose, size: 0, goal: null })) : poses;
     },
     tick(now) {
+      if (playing && now - readAt > READ_EVERY) readings(now);
       const passed = Math.min((now - before) / 1000, 0.1);
       before = now;
       if (!replay || !playing || viewport.where !== "train" || viewport.travelling) return;
       if (clock < replay.seconds) clock = Math.min(replay.seconds, clock + passed * Number(pace.value));
-      else if (busy()) { rest += passed; if (rest > PAUSE_BETWEEN) restart(); }
+      else if (busy()) { rest += passed; if (rest > PAUSE_BETWEEN) next(); }
       else { playing = false; flightWords(); }
     },
   };

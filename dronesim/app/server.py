@@ -78,6 +78,7 @@ class Server(ThreadingHTTPServer):
     def __init__(self, address, runs):
         self.trainer = Trainer(runs)
         super().__init__(address, Handler)
+        self.trainer.discard()
 
     def server_close(self):
         self.trainer.close()
@@ -126,8 +127,8 @@ class Handler(BaseHTTPRequestHandler):
     def send_flights(self, names):
         try:
             phase, run, number = names
-            body = self.server.trainer.flights(phase, run, number)
-            self.reply(200, body, "application/octet-stream", Cache_Control="private, max-age=604800, immutable")
+            body, saved = self.server.trainer.flights(phase, run, number)
+            self.reply(200, body, "application/octet-stream", Cache_Control="private, max-age=604800, immutable" if saved else "no-store")
         except (OSError, ValueError):
             self.reply(404, b'{"error": "Not found"}')
 

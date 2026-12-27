@@ -25,6 +25,7 @@ const STEER = 500;
 const JUMP = 3;
 const CATCH_UP = 160;
 const CLOSE_UP = 16;
+const BEHIND = { pitch: 0.24, distance: 13 };
 const EDGE = 20;
 const GRAVITY = 9.81;
 const PIECE_LIFE = 6;
@@ -392,13 +393,21 @@ export function createViewport(canvas, labels, actions) {
     const index = actions.crowd.followed();
     if (index === null || !shownPoses[index]) { trail = null; return; }
     const { spot } = shownPoses[index];
-    if (trail?.index !== index) trail = { index, spot, lead: minus(camera.middle, spot), hold: [0, 0, 0], at: now };
+    if (trail?.index !== index) trail = { index, spot, lead: minus(camera.middle, spot), hold: [0, 0, 0], at: now, nose: null };
     if (Math.hypot(...minus(spot, trail.spot)) > JUMP) trail.lead = add(trail.lead, minus(trail.spot, spot));
     const share = calm() ? 1 : 1 - Math.exp((trail.at - now) / CATCH_UP);
     trail.lead = add(trail.lead, minus(trail.hold, trail.lead), share);
     camera.middle = add(spot, trail.lead);
     Object.assign(trail, { spot, at: now });
     if (Math.hypot(...minus(trail.lead, trail.hold)) > 0.01) dirty = true;
+    const nose = actions.crowd.heading();
+    if (nose === null) { trail.nose = null; return; }
+    if (trail.nose === null) trail.rest = 0;
+    if (trail.nose === null || Math.abs(nose - trail.nose) > 1) trail.beside = camera.yaw - nose - Math.round((camera.yaw - nose) / (2 * Math.PI)) * 2 * Math.PI;
+    trail.beside += (trail.rest - trail.beside) * share;
+    trail.nose = nose;
+    camera.yaw = nose + trail.beside;
+    if (Math.abs(trail.rest - trail.beside) > 0.005) dirty = true;
   }
 
   function droneUnder(x, y) {
@@ -496,6 +505,7 @@ export function createViewport(canvas, labels, actions) {
       grab.click = false;
       steer = null;
       camera.yaw -= dx * 0.006;
+      if (trail && trail.nose !== null) { trail.beside -= dx * 0.006; trail.rest -= dx * 0.006; }
       camera.pitch = limit(camera.pitch + dy * 0.006, -0.35, 1.5);
       Object.assign(grab, { x, y });
     } else if (grab.mode === "pan") {
@@ -964,6 +974,7 @@ export function createViewport(canvas, labels, actions) {
       const pose = shownPoses[actions.crowd.picked()];
       if (where === "train" && pose) steerTo({ ...camera, middle: pose.spot, distance: Math.min(camera.distance, CLOSE_UP) });
     },
+    chase() { steerTo({ ...camera, pitch: BEHIND.pitch, distance: BEHIND.distance }); },
     approach() { if (camera.distance > CLOSE_UP) steerTo({ ...camera, distance: CLOSE_UP }); },
     wholeCrowd() { if (where === "train") steerTo(actions.views.train); },
     travel(next, time = 0) {

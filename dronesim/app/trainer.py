@@ -3,6 +3,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
@@ -12,7 +13,7 @@ from dronesim.training import hardware
 from dronesim.training.exams import describe_replay
 from dronesim.training.fit import best_plan
 from dronesim.training.phases import PHASES
-from dronesim.training.run import START, Plan, claim, read_log, read_plan, replace_file
+from dronesim.training.run import START, Plan, claim, read_log, read_plan, read_quick, replace_file
 
 CODE = Path(__file__).parents[2]
 RUNS = CODE / "runs"
@@ -67,6 +68,7 @@ class Trainer:
         self.fitted = None
         self.gauge_folder = Path(runs) / "speed"
         self.remembered = {}
+        self.recordings = Path(runs) / "recordings"
 
     def folders(self, phase):
         return sorted((path.parent for path in (self.runs / phase).glob("*/plan.json")), reverse=True)
@@ -94,11 +96,11 @@ class Trainer:
     def measuring(self):
         return self.gauge is not None and self.gauge.poll() is None
 
-    def open_worker(self, module, folder, machine):
+    def open_worker(self, module, folder, machine, *extra):
         machine.save(folder / "hardware.json")
         with open(folder / "problems.txt", "w") as problems:
             return subprocess.Popen(
-                [sys.executable, "-m", f"dronesim.training.{module}", str(folder)],
+                [sys.executable, "-m", f"dronesim.training.{module}", str(folder), *map(str, extra)],
                 **{"stdin": subprocess.PIPE, "stdout": problems, "stderr": problems, "cwd": CODE},
                 **{"env": machine.surroundings, **hardware.QUIET},
             )
@@ -113,7 +115,18 @@ class Trainer:
         self.told_to_stop = False
         self.lines_before = len(read_log(folder))
         self.practicing = folder.parent.name
-        self.worker = self.open_worker("run", folder, machine)
+        self.worker = self.open_worker("run", folder, machine, self.recorded(folder))
+
+    def recorded(self, folder):
+        return self.recordings / folder.parent.name / folder.name
+
+    def discard(self, phase=None):
+        unwanted = self.recordings / phase if phase else self.recordings
+        for _ in range(20):
+            shutil.rmtree(unwanted, ignore_errors=True)
+            if not unwanted.exists():
+                return
+            time.sleep(0.05)
 
     def fit(self, values, phase=USUAL.phase):
         machine = hardware.chosen(values)
@@ -164,6 +177,7 @@ class Trainer:
             if begun:
                 shutil.copyfile(begun, folder / START)
             replace_file(folder / "plan.json", lambda path: path.write_text(json.dumps(asdict(plan))))
+            self.discard(phase)
             self.launch(folder, machine)
 
     def resume(self, machine=None, phase=USUAL.phase):
@@ -190,6 +204,7 @@ class Trainer:
         self.pause()
         if self.worker:
             self.worker.wait()
+            self.discard()
 
     def ask(self, request):
         wish, phase = request["do"], known_phase(request.get("phase", USUAL.phase))
@@ -199,6 +214,8 @@ class Trainer:
             self.resume(request.get("hardware"), phase)
         elif wish == "pause":
             self.pause()
+        elif wish == "discard":
+            self.discard()
         elif wish == "fit":
             self.fit(request.get("hardware") or {}, phase)
         elif wish == "stop_fit":
@@ -245,6 +262,7 @@ class Trainer:
         folder = self.folder(known_phase(phase))
         phases = {name: {"open": self.unlocked(name), "passed": self.passed_policy(name) is not None} for name in PHASES}
         shared = {"phase": phase, "phases": phases, "busy": self.practicing if self.working else None, **self.fit_now()}
+        shared["recordings"] = sum(1 for _ in self.recordings.glob("*/*/*.flights"))
         if not folder:
             return {"status": "none", **shared}
         plan, log, history = self.progress(folder)
@@ -252,13 +270,19 @@ class Trainer:
         answer = {"status": status, "run": folder.name, "plan": asdict(plan), **shared}
         if status == "stopped":
             answer["problem"] = last_words(folder)
-        return {**answer, **history}
+        return {**answer, **history, "quick": self.quick(folder, len(history["score"]))}
+
+    def quick(self, folder, rounds):
+        kept = {int(path.stem) for path in self.recorded(folder).glob("*.flights")}
+        found = read_quick(folder)
+        return [{**found[number], "recorded": number in kept} for number in sorted(found) if number <= rounds]
 
     def flights(self, phase, run, number):
         folder = self.folder(known_phase(phase))
         if not folder or folder.name != run:
             raise FileNotFoundError(run)
-        return (folder / f"round-{int(number):04d}.flights").read_bytes()
+        saved = folder / f"round-{int(number):04d}.flights"
+        return (saved if saved.exists() else self.recorded(folder) / f"{int(number):04d}.flights").read_bytes(), saved.exists()
 
     def describe(self):
         return {

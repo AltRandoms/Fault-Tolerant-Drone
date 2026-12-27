@@ -11,6 +11,10 @@ const GOAL = 11;
 const HOVER_POWER = 0.45;
 const TURNING = 24;
 const TRAIL = 2;
+const AROUND = 6;
+const SPINNING = 4;
+const MOVING = 1.5;
+const STEADY = 0.5;
 
 export const VIEWS = {
   sandbox: { yaw: 0.55, pitch: 0.3, distance: 9, middle: [0, 0, 10] },
@@ -23,6 +27,8 @@ const chance = (index) => { const value = Math.sin(index * 127.1 + 311.7) * 4375
 const cell = (index) => (index === 0 ? CENTER : index <= CENTER ? index - 1 : index);
 const place = (index) => [cell(index) % ACROSS, Math.floor(cell(index) / ACROSS)].map((step) => (step - (ACROSS - 1) / 2) * APART);
 const leaning = (side, ahead) => [[Math.cos(ahead), Math.sin(side) * Math.sin(ahead), Math.cos(side) * Math.sin(ahead)], [0, Math.cos(side), -Math.sin(side)], [-Math.sin(ahead), Math.sin(side) * Math.cos(ahead), Math.cos(side) * Math.cos(ahead)]];
+
+const wrapped = (angle) => angle - Math.round(angle / (2 * Math.PI)) * 2 * Math.PI;
 
 function axesOf(quarters) {
   const long = Math.hypot(...quarters) || 1;
@@ -75,9 +81,64 @@ export function createReplay(buffer, about) {
     });
   }
 
+  const lastOf = (index) => (ended[index] < 0 ? Math.round(seconds / gap) : ended[index]);
+  const headings = new Map();
+
+  function headingsOf(index) {
+    if (headings.has(index)) return headings.get(index);
+    const last = lastOf(index);
+    const noses = [];
+    const spots = [];
+    for (let frame = 0; frame <= last; frame += 1) {
+      const numbers = row(frame, index);
+      const axes = axesOf(Array.from(numbers.subarray(3, 7)));
+      const nose = Math.atan2(-axes[0][1], axes[1][1]);
+      noses.push(frame ? noses[frame - 1] + wrapped(nose - noses[frame - 1]) : nose);
+      spots.push([numbers[0] / places, numbers[1] / places]);
+    }
+    const near = (frame) => Math.max(0, Math.min(last, frame));
+    const views = [];
+    const turning = [];
+    noses.forEach((nose, frame) => {
+      const [from, to] = [near(frame - AROUND), near(frame + AROUND)];
+      const span = Math.max(1, to - from) * gap;
+      const rate = (noses[to] - noses[from]) / span;
+      const [x, y] = [0, 1].map((axis) => (spots[to][axis] - spots[from][axis]) / span);
+      const before = frame ? views[frame - 1] : nose;
+      const wanted = Math.abs(rate) < SPINNING ? nose : Math.hypot(x, y) > MOVING ? Math.atan2(-x, y) : before;
+      views.push(before + wrapped(wanted - before) * (1 - Math.exp(-gap / STEADY)));
+      turning.push(rate);
+    });
+    headings.set(index, { views, turning });
+    return headings.get(index);
+  }
+
+  function between(values, time, last) {
+    const exact = Math.min(Math.max(0, time) / gap, last);
+    const low = Math.floor(exact);
+    return values[low] + ((values[low + 1] ?? values[low]) - values[low]) * (exact - low);
+  }
+
   return {
     seconds,
     trail,
+    heading: (index, time) => between(headingsOf(index).views, time, lastOf(index)),
+    facts(index, time) {
+      const last = lastOf(index);
+      const frame = Math.min(Math.floor(Math.max(0, time) / gap), last);
+      const [now, before, after] = [frame, Math.max(0, frame - 1), Math.min(last, frame + 1)].map((at) => row(at, index));
+      const span = Math.max(1, Math.min(last, frame + 1) - Math.max(0, frame - 1)) * gap;
+      const over = frame >= last && ended[index] >= 0;
+      const power = [0, 1, 2, 3].map((motor) => now[7 + motor] / shares);
+      return {
+        height: Math.max(0, now[2] / places),
+        speed: over ? 0 : Math.hypot(...[0, 1, 2].map((axis) => (after[axis] - before[axis]) / places)) / span,
+        tilt: (Math.acos(Math.max(-1, Math.min(1, axesOf(Array.from(now.subarray(3, 7)))[2][2]))) * 180) / Math.PI,
+        spin: over ? 0 : headingsOf(index).turning[frame] / (2 * Math.PI),
+        power: power.map((share) => (over ? 0 : Math.max(0, share))),
+        broken: power.map((share) => share < 0),
+      };
+    },
     shown: routes ? FLYING : drones,
     poses(time, accent, size) {
       const passed = Math.max(0, time - before);

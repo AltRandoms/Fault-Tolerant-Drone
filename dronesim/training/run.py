@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -8,13 +9,16 @@ from pathlib import Path
 
 import torch
 
-from dronesim.training.hardware import load
+from dronesim.training.hardware import BEHIND, load
 from dronesim.training.phases import PHASES
 from dronesim.training.ppo import PPO, Settings
+from dronesim.training.recording import record_every
 
 
 START = "start.pt"
 SAVE_EVERY = 25
+QUICK_LOGS = "quick-*.jsonl"
+MANY_CORES = 8
 TRIES = 100
 SETTINGS = {"patience": 0.995, "width": 128}
 
@@ -33,9 +37,9 @@ def read_plan(folder):
     return Plan(**json.loads((folder / "plan.json").read_text()))
 
 
-def read_log(folder):
+def read_log(folder, name="log.jsonl"):
     try:
-        lines = (folder / "log.jsonl").read_text().splitlines()
+        lines = (folder / name).read_text().splitlines()
     except FileNotFoundError:
         return []
     return [json.loads(line) for line in lines if line.endswith("}")]
@@ -77,8 +81,8 @@ def read_policy(path, device):
 
 
 class Run:
-    def __init__(self, folder, device=None):
-        self.folder = folder
+    def __init__(self, folder, device=None, recordings=None):
+        self.folder, self.recordings = folder, recordings
         self.plan = read_plan(folder)
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         phase = PHASES[self.plan.phase]
@@ -123,6 +127,14 @@ class Run:
         replace_file(self.folder / f"{name}.flights", lambda path: path.write_bytes(replay))
         self.log(kind="test", round=self.done, passed=marks.passed, **asdict(marks))
 
+    def record(self):
+        name = f"{self.done:04d}.policy"
+        try:
+            replace_file(self.recordings / name, lambda path: torch.save(self.learner.policy.network.state_dict(prefix="network."), path))
+        except (OSError, RuntimeError):
+            if self.recordings.exists():
+                raise
+
     def train(self, stop):
         if self.done == 0:
             self.test()
@@ -137,14 +149,30 @@ class Run:
                 self.keep()
             elif number % SAVE_EVERY == 0:
                 self.keep()
+            if self.recordings and number % record_every(self.plan.rounds) == 0 and number % self.plan.every:
+                self.record()
             return not stop.is_set()
 
         self.learner.train(report, self.done)
         self.keep()
 
 
+def open_recorders(phase, recordings, folder):
+    recordings.mkdir(parents=True, exist_ok=True)
+    command = [sys.executable, "-m", "dronesim.training.recording", phase, str(recordings), str(folder)]
+    quiet = {"stdin": subprocess.PIPE, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, **BEHIND}
+    count = 2 if (os.cpu_count() or 1) >= MANY_CORES else 1
+    return [subprocess.Popen(command, env={**os.environ, "CUDA_VISIBLE_DEVICES": ""}, **quiet) for _ in range(count)]
+
+
+def read_quick(folder):
+    logs = sorted(folder.glob(QUICK_LOGS), key=lambda path: path.stat().st_mtime_ns)
+    return {line["round"]: line for path in logs for line in read_log(folder, path.name)}
+
+
 def main():
     folder, stop = Path(sys.argv[1]), threading.Event()
+    recordings = Path(sys.argv[2]) if len(sys.argv) > 2 else None
     claimed = claim(folder)
     if not claimed:
         raise SystemExit("This run is already being trained.")
@@ -154,7 +182,11 @@ def main():
         stop.set()
 
     threading.Thread(target=listen, daemon=True).start()
-    Run(folder, load(folder / "hardware.json").use()).train(stop)
+    run = Run(folder, load(folder / "hardware.json").use(), recordings)
+    recorders = open_recorders(run.plan.phase, recordings, folder) if recordings else []
+    run.train(stop)
+    for recorder in recorders:
+        recorder.stdin.close()
     claimed.close()
 
 

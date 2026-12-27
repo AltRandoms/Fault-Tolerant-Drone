@@ -14,6 +14,7 @@ import torch
 GIGABYTE = 2**30
 LEAST_MEMORY = 0.5
 QUIET = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+BEHIND = {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS} if sys.platform == "win32" else {}
 
 
 @dataclass(frozen=True)

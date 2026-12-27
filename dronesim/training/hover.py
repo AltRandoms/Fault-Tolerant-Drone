@@ -48,12 +48,12 @@ class Hover(Task):
         self.advance = replayed(self.fly, self.state, self.waiting, self.began)
 
     def noise(self, columns, size):
-        return torch.randn(self.count, columns, device=self.device, generator=self.chance) * size
+        return self.draw(torch.randn, columns) * size
 
     def fresh_time(self):
         if self.fixed:
             return torch.zeros(self.count, device=self.device)
-        return torch.rand(self.count, device=self.device, generator=self.chance) * WIND_LASTS
+        return self.draw(torch.rand) * WIND_LASTS
 
     def fresh_goal(self):
         low, high = self.heights

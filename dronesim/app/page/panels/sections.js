@@ -8,7 +8,7 @@ const EDGES = { right: "translateX(calc(100% + var(--rail)))", bottom: "translat
 const SWAP = { duration: 200, easing: "ease-out", fill: "both" };
 const [FROM_MENU, BETWEEN, PEEK] = [850, 700, 650];
 
-export function createSections({ menu, toolbar, switcher, thumb, pages }, { viewport, cover, enter }) {
+export function createSections({ menu, toolbar, switcher, thumb, pages }, { viewport, cover, enter, mayGo }) {
   const saved = recall(SAVED).open;
   let open = null;
   let peeked = PLACES.includes(saved) ? saved : "sandbox";
@@ -62,7 +62,7 @@ export function createSections({ menu, toolbar, switcher, thumb, pages }, { view
   }
 
   function go(next, instant = false) {
-    if (next === open || !(next in pages)) return;
+    if (next === open || !(next in pages) || (open && !mayGo(open, () => go(next, instant)))) return;
     const from = open;
     if (from) settle();
     open = next;
