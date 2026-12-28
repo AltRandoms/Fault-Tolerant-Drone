@@ -76,21 +76,32 @@ Test results of one complete training run (seed 0, 1,000 test flights per test, 
 | Reached all four areas, no failure | 100% | 99% |
 | Held position, no failure | 100% | 95% |
 
+In half of these flights the drone hovers when a motor breaks, and the policy saved all of those. When the drone was flying a route, it recovered in 84% and landed in 86%.
+
 ## Comparison
 
-The same policy in Compare, seeds 0 to 39, terrain chosen by the seed:
+The same policy in Compare, seeds 2000 to 2199. No training used these worlds. The terrain follows from the seed, and the wind is 1.5 m/s with gusts. Ranges are 95% intervals.
 
 | Pilot | No failure: finished | One motor lost: recovered | Two opposite lost: landed |
 |---|---|---|---|
-| Autopilot | 40 of 40 | 0 of 40 | 0 of 40 |
-| Recovery autopilot, told which motor broke | 40 of 40 | 40 of 40 | 32 of 40 |
-| Targets policy, no failure practice | 40 of 40 | 0 of 40 | 0 of 40 |
-| Failures policy, not told | 40 of 40 | 27 of 40 | 36 of 40 |
+| Autopilot | 200 of 200 | 0 of 200 | 0 of 200 |
+| Recovery autopilot, told which motor broke | 200 of 200 | 196 of 200 (95–99%) | 165 of 200 (77–87%) |
+| Targets policy, no failure practice | 200 of 200 | 0 of 200 | 0 of 200 |
+| Failures policy, not told | 200 of 200 | 170 of 200 (79–89%) | 167 of 200 (78–88%) |
 
-These numbers come from one training run and 40 worlds per column. Policies practice on flat ground.
+| Failures policy | Result |
+|---|---|
+| Back motor lost | 93 of 93 recovered |
+| Front motor lost | 77 of 107 recovered |
+| Two motors lost, flat ground instead of terrain | 188 of 200 landed |
+| One motor lost, 12 m/s wind | 49 of 100 recovered (recovery autopilot: 16) |
+
+The front motors carry 56% of the weight, so losing one tips the drone harder. Policies practice on flat ground and do not sense slopes.
 
 ## Scope
 
+- All results come from one training run. Another random seed can give a better or worse policy.
+- The Targets policy had fewer training rounds in total than the Failures policy.
 - The drone is a typical 0.78 kg quadcopter in simulation. Nothing here has been tested on real hardware.
 - The policy practices losing one motor or two opposite motors. A drone that loses two neighboring motors, three or all four cannot hold its height.
 - After a failure the policy holds its current target instead of continuing the route.
