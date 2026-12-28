@@ -111,6 +111,6 @@ The front motors carry 56% of the weight, so losing one tips the drone harder. P
 
 ![Diagram: how the packages depend on each other](docs/images/code-map.svg)
 
-## Fonts and icons
+## License
 
-IBM Plex is included under the [SIL Open Font License](dronesim/app/page/fonts/OFL.txt). The icon license is in [ICONS-LICENSE.txt](dronesim/app/page/panels/ICONS-LICENSE.txt).
+The code is under the [MIT License](LICENSE). IBM Plex is included under the [SIL Open Font License](dronesim/app/page/fonts/OFL.txt). The Lucide icons are under the ISC License, with parts from Feather under MIT, in [ICONS-LICENSE.txt](dronesim/app/page/panels/ICONS-LICENSE.txt).

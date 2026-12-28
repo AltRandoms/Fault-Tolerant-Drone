@@ -6,6 +6,8 @@ build-backend = "setuptools.build_meta"
 name = "dronesim"
 version = "0.1.0"
 requires-python = ">=3.12"
+license = "MIT AND OFL-1.1 AND ISC"
+license-files = ["LICENSE", "dronesim/app/page/fonts/OFL.txt", "dronesim/app/page/panels/ICONS-LICENSE.txt"]
 dependencies = ["numpy>=2", "torch==2.16.0"]
 
 [project.optional-dependencies]
